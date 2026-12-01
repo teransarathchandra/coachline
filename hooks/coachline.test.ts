@@ -666,31 +666,50 @@ test('every button does the same on every surface', async ($, on) => {
 
 // the hint under the prompt box: the draft scored by pane.py --score, drawn as PromptHint's tail
 function hinting(on: On, opts: { os?: string; draft?: () => string; score?: (draft: string) => object; fail?: boolean; hints?: boolean; hold?: Promise<void>[];
-  holding?: boolean; refuse?: boolean } = {}) {
+  holding?: boolean; refuse?: boolean; mode?: 'off' | 'vague' | 'rewrite'; box?: { text: string }; gate?: Promise<void>;
+  rewrite?: (draft: string) => object | 'fail' } = {}) {
   mock.env(on, opts.os ? { OS: opts.os } : {})
   const clock = mock.clock(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
   on('ui.panes', () => ({ value: [] }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('prompt.read', () => ({ value: { text: (opts.draft ?? (() => 'fix it now please'))(), cursor: 0 } }))
+  on('prompt.read', () => ({ value: { text: opts.box ? opts.box.text : (opts.draft ?? (() => 'fix it now please'))(), cursor: 0 } }))
   const scored: string[] = []
   const sent: string[] = []
   const filled: string[] = []
+  const decos: unknown[] = []
+  const rewrites: { argv: string[]; stdin?: string }[] = []
+  const runs: string[][] = []
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('prompt.submit', ($, e) => (sent.push(e.text), { text: e.text }))
-  on('prompt.fill', ($, e) => (opts.refuse ? { isFilled: false } : (filled.push(e.text), { isFilled: true })))
+  on('prompt.fill', ($, e) => {
+    if (opts.refuse) return { isFilled: false }
+    filled.push(e.text); decos.push((e as { decorations?: unknown[] }).decorations)
+    if (opts.box) opts.box.text = e.text
+    return { isFilled: true }
+  })
   on('prompt.change', ($, e) => ({ text: e.text }))
   on('prompt.edit', ($, e) => {
     const text = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
     return { text, cursor: e.start + e.inputText.length }
   })
+  const mode = opts.mode ?? (opts.holding ? 'vague' : 'off')
   on('process.run', async ($, e) => {
+    runs.push([...e.argv])
     const score = e.argv.includes('--score')
     if (score) scored.push(e.init?.stdin ?? '')
     if (score && opts.hold?.length) await opts.hold.shift()                     // a slow Python: this answer waits for the test
+    if (e.argv.includes('--rewrite')) {
+      rewrites.push({ argv: [...e.argv], stdin: e.init?.stdin })
+      await opts.gate                                                          // Claude is thinking: the answer waits for the test
+      const a = (opts.rewrite ?? (() => 'fail'))(e.init?.stdin ?? '')
+      return { value: a === 'fail' ? { exitCode: 1, stdout: '', stderr: 'boom', isStdoutTruncated: false, isStderrTruncated: false }
+        : { exitCode: 0, stdout: JSON.stringify(a), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const out = e.argv.includes('--version') ? 'Python 3.13.0'
-      : score ? JSON.stringify((opts.score ?? (() => ({ meter: '▰▱▱▱▱', hint: 'name a file, function, error or number', words: 4, hold: !!opts.holding })))(e.init?.stdin ?? ''))
-      : STATE({ hints: opts.hints ?? true })
+      : score ? JSON.stringify((opts.score ?? (() => ({ meter: '▰▱▱▱▱', hint: 'name a file, function, error or number', words: 4, hold: mode === 'vague', mode })))(e.init?.stdin ?? ''))
+      : STATE({ hints: opts.hints ?? true, hold: mode })
     return { value: { exitCode: score && opts.fail ? 1 : 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const tails: (string | undefined)[] = []
@@ -700,7 +719,7 @@ function hinting(on: On, opts: { os?: string; draft?: () => string; score?: (dra
     const { Text } = $.ui.resolve(e)
     return h(Text, null, 'line')
   })
-  return { clock, scored, tails, sent, filled }
+  return { clock, scored, tails, sent, filled, decos, rewrites, runs }
 }
 const HINT = { isDraft: true, isWorking: false, hint: '? for shortcuts' }
 const draw = async ($: Parameters<TestBody>[0], props = HINT) => {
@@ -964,6 +983,222 @@ test('hold never drops a prompt it cannot put back', async ($, on) => {
   await scoredDraft($, w)
   expect((await $.prompt.submit({ text: 'fix it now please' })).drop).toBeUndefined()
   expect(w.sent).toEqual(['fix it now please'])
+})
+
+// hold rewrite: Claude's better version of a prompt not sent yet is the card you follow until a prompt is sent
+const UNSENT = {
+  ...ENTRY, key: 'unsent', stamp: '15:31', glyph: '…', state: 'unsent', words: 'not sent yet', text: 'add a dark mode toggle to the settings page',
+  after: 'Add a dark mode toggle to src/settings.tsx',
+  lines: [['prompt', 'head', 'Your prompt', '15:31 · … not sent yet', null], ['prompt', 'prompt', 'add a dark mode toggle to the settings page', '', null],
+          ['', 'blank', '', '', null], ['enh', 'head', 'Enhanced prompt', '', 'copy'], ['enh', 'enh', 'Add a dark mode toggle to src/settings.tsx', '', null]],
+}
+const mountPane = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop' | 'vscode' = 'terminal') =>
+  $.ui.mount({ plugin: 'coachline', surface, component: 'Pane', requestId: 'coachline', props: {} as never })
+
+test('a prompt held for a rewrite shows as Not sent yet while you follow the newest prompt, and Use fills it', async ($, on) => {
+  const w = world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const ui = await mountPane($)
+  const seen = await shown(ui)
+  expect(seen).toContain('Not sent yet')
+  expect(seen).toContain('Add a dark mode toggle to src/settings.tsx')
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => (b as unknown as { key: string }).key)
+  expect(keys.includes('analyse') || keys.includes('research')).toBe(false)
+  await ui.press({ key: 'use' })
+  expect(w.fills.at(-1)?.text).toBe(UNSENT.after)
+})
+
+test('a thread prompt picked from the list shows instead, and the Not sent yet row brings the card back', async ($, on) => {
+  world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const ui = await mountPane($)
+  await ui.press({ key: 'e0' })
+  expect(await shown(ui)).not.toContain('Not sent yet')
+  await ui.press({ key: 'unsent' })
+  expect(await shown(ui)).toContain('Not sent yet')
+})
+
+test('the first prompt of a thread, held for a rewrite, shows as Not sent yet', async ($, on) => {
+  world(on, { out: STATE({ entries: [], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const seen = await shown(await mountPane($))
+  expect(seen).toContain('Not sent yet')
+  expect(seen).not.toContain('Send a prompt: coachline coaches it here.')
+})
+
+test('every surface shows the Not sent yet card with the same words and buttons', async ($, on) => {
+  world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const seen: Record<string, string[]> = {}
+  for (const surface of SURFACES) {
+    const ui = await mountPane($, surface)
+    seen[surface] = [...(await shown(ui)), ...(await ui.findAll({ type: 'Button' })).map(b => `key ${(b as unknown as { key: string }).key}`)]
+    await ui.unmount()
+  }
+  expect(seen.terminal).toContain('Not sent yet')
+  expect(seen.desktop).toEqual(seen.terminal)
+  expect(seen.vscode).toEqual(seen.terminal)
+})
+
+// hold rewrite: every prompt stops at Enter, Claude's better version lands in the box, and the second Enter sends what the box holds
+const DRAFT = 'add a dark mode toggle to the settings page'
+const AFTER = 'Add a dark mode toggle to src/settings.tsx. [ASK: which themes]'
+const DROP = 'coachline is writing a better prompt: press Enter again to send yours as is'
+const WAITING = '· coachline is writing a better prompt… Enter sends yours as is'
+function rewriting(on: On, opts: Parameters<typeof hinting>[1] = {}) {
+  let release = () => {}
+  const gate = new Promise<void>(r => { release = r })
+  const box = { text: DRAFT }
+  const w = hinting(on, { mode: 'rewrite', box, gate, rewrite: () => ({ after: AFTER, advice: { after: AFTER } }), ...opts })
+  return { ...w, box, release }
+}
+
+test('rewrite holds every prompt at Enter, puts the better prompt in the box, and the second Enter sends it', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  expect((await $.prompt.submit({ text: DRAFT })).drop).toBe(DROP)
+  expect(w.filled).toEqual([DRAFT])
+  w.release()
+  await settle()
+  expect(w.filled).toEqual([DRAFT, AFTER])
+  expect(w.decos.at(-1)).toEqual([{ start: AFTER.indexOf('[ASK'), end: AFTER.length, bold: true }])
+  await draw($)
+  expect(w.tails.at(-1)).toBe('· better prompt in the box: fill [ASK], then Enter')
+  expect(w.sent).toEqual([])
+  expect((await $.prompt.submit({ text: AFTER })).drop).toBeUndefined()
+  expect(w.sent).toEqual([AFTER])
+})
+
+test('a better prompt with nothing to fill says Enter sends it', async ($, on) => {
+  const w = rewriting(on, { rewrite: () => ({ after: 'Add a dark mode toggle to src/settings.tsx', advice: {} }) })
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  w.release()
+  await settle()
+  await draw($)
+  expect(w.tails.at(-1)).toBe('· better prompt in the box: Enter sends it')
+})
+
+test('the draft goes to pane.py --rewrite on stdin only, with the session and project', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  await settle()
+  expect(w.rewrites.length).toBe(1)
+  expect(w.rewrites[0]!.argv.slice(2)).toEqual(['--rewrite', '--session', 's1', '--project', '/w'])
+  expect(w.rewrites[0]!.stdin).toBe(DRAFT)
+})
+
+test('while the rewrite runs the line under the box says so, and a pause-score does not replace it', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  await draw($)
+  expect(w.tails.at(-1)).toBe(WAITING)
+  await handBack($, `${DRAFT}\n${DRAFT}`)
+  await handBack($, DRAFT)
+  await w.clock.advance(600)
+  await draw($)
+  expect(w.tails.at(-1)).toBe(WAITING)
+})
+
+test('Enter before the better prompt arrives sends yours, and the late answer never fills the box', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  expect((await $.prompt.submit({ text: DRAFT })).drop).toBeUndefined()
+  expect(w.sent).toEqual([DRAFT])
+  w.release()
+  await settle()
+  expect(w.filled).toEqual([DRAFT])
+})
+
+test('typing while the rewrite runs keeps your text; the answer goes to the panel only', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  w.box.text = `${DRAFT} in dark blue`
+  const before = w.runs.filter(a => a.includes('--json')).length
+  w.release()
+  await settle()
+  expect(w.filled).toEqual([DRAFT])
+  expect(w.runs.filter(a => a.includes('--json')).length).toBeGreaterThan(before)
+})
+
+test('a rewrite that fails leaves yours in the box and says so under it', async ($, on) => {
+  const w = rewriting(on, { rewrite: () => 'fail' })
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  w.release()
+  await settle()
+  expect(w.filled).toEqual([DRAFT])
+  await draw($)
+  expect(w.tails.at(-1)).toBe("· couldn't write a better prompt: Enter sends yours")
+  expect((await $.prompt.submit({ text: DRAFT })).drop).toBeUndefined()
+  expect(w.sent).toEqual([DRAFT])
+})
+
+test('rewrite lets through short replies, commands, ! and # lines, attachments, prompts from others, and prompts sent while Claude works', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  const through = [
+    { text: 'yes please' },
+    { text: '/model sonnet', command: { name: 'model', args: 'sonnet' } },
+    { text: '!git status --short now' },
+    { text: '# always use pnpm in this repo' },
+    { text: DRAFT, attachments: [{ id: 'i1', kind: 'image' }] },
+    { text: DRAFT, origin: { kind: 'plugin', name: 'other' } },
+  ]
+  for (const e of through) expect((await $.prompt.submit(e as never)).drop).toBeUndefined()
+  await $.turn.start({ text: 'fix the login redirect bug', turnId: 't1' } as never)
+  expect((await $.prompt.submit({ text: DRAFT })).drop).toBeUndefined()
+  expect(w.rewrites).toEqual([])
+  expect(w.filled).toEqual([])
+})
+
+test('rewrite lets through a prompt typed over a running turn, one asked to wait, a hidden one, and one from your phone', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  for (const e of [{ turnId: 't9' }, { wait: true }, { isMeta: true }, { origin: { kind: 'bridge' } }]) {
+    expect((await $.prompt.submit({ text: DRAFT, ...e } as never)).drop).toBeUndefined()
+  }
+  expect(w.rewrites).toEqual([])
+  expect((await $.prompt.submit({ text: DRAFT, origin: { kind: 'composer' } } as never)).drop).toBe(DROP)
+})
+
+test('after an answer that went to the panel, the box holding your prompt again shows no waiting line', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  w.box.text = `${DRAFT} in dark blue`
+  w.release()
+  await settle()
+  w.box.text = DRAFT
+  await draw($)
+  expect(w.tails.at(-1)).not.toBe(WAITING)
+})
+
+test('rewrite lands after Claude Code hands the prompt back doubled', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  await handBack($, `${DRAFT}\n${DRAFT}`)
+  expect(w.box.text).toBe(DRAFT)
+  w.release()
+  await settle()
+  expect(w.filled.at(-1)).toBe(AFTER)
+})
+
+test('rewrite holds nothing it cannot put back', async ($, on) => {
+  const w = rewriting(on, { refuse: true })
+  await scoredDraft($, w)
+  expect((await $.prompt.submit({ text: DRAFT })).drop).toBeUndefined()
+  expect(w.sent).toEqual([DRAFT])
+  expect(w.rewrites).toEqual([])
 })
 
 // the library: a turn that ended normally after your prompt becomes a candidate; a similar draft is told so, never filled

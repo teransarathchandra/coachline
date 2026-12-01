@@ -18,6 +18,7 @@ Pick an interpreter: `python3`, else `python`, else `py -3`. On Windows, `python
 - `/coach model fast|research haiku|sonnet|opus`: run `<py> <scripts>/setup.py --model <fast|research> <model>`. Just do it; it changes which model my subscription uses for that pass.
 - `/coach auto-open on` / `off`: run `<py> <scripts>/setup.py --auto-open on` (or `off`). While on, the panel opens by itself at session start: inside Claude Code on macOS and Linux (on by default), a Windows Terminal split on Windows. On Windows, ask me before turning it on; elsewhere just do it (it only shows the panel, it sends nothing).
 - `/coach hold on` / `off`: run `<py> <scripts>/setup.py --hold on` (or `off`). Before `on`, tell me in one sentence that a clearly vague prompt will stop at Enter until I press Enter again, and wait for my yes.
+- `/coach hold rewrite`: run `<py> <scripts>/setup.py --hold rewrite`. Before it, tell me in one sentence that every prompt will stop at Enter and go to Claude (my subscription, redacted) for a better version that lands in my prompt box, and that a second Enter sends what the box holds; wait for my yes.
 - `/coach level beginner|pro|auto`: run `<py> <scripts>/setup.py --level <value>`. Just do it; it only changes how hints are worded.
 - `/coach hints on` / `off`: run `<py> <scripts>/setup.py --hints on` (or `off`). Just do it; the hint is worked out locally and sends nothing.
 - `/coach motion on` / `off`: run `<py> <scripts>/setup.py --motion on` (or `off`). Just do it; it only changes how the panel draws.

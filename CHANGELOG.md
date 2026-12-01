@@ -2,6 +2,10 @@
 
 All notable changes to coachline. Versions follow [semantic versioning](https://semver.org); the version lives in `.claude-plugin/plugin.json`.
 
+## Unreleased
+
+- **Hold rewrite** (`/coach hold rewrite`): the first Enter does not start Claude; your prompt goes back in the box while Claude writes a better version, which lands in the box with its `[ASK: …]` gaps in bold and in the panel as **Not sent yet**. The next Enter sends what the box holds. Short replies, commands, prompts with an image and prompts sent while Claude works go straight through. The sent prompt is not analysed a second time.
+
 ## 0.18.0 (2026-10-22)
 
 Use and a hint as you type, the Library of prompts that worked, what vague prompts cost you, opt-in hold, a quality meter, and a website.

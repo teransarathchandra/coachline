@@ -3,6 +3,7 @@
   python pane.py --json --session ID [--width N]   this thread's state as JSON; queues Claude's analysis when it is on
                                                    (--width 0: lines unwrapped, for a pane that wraps them itself)
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
+  python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
   python pane.py --mark dismissed|adopted ID       hide a web suggestion for good, or note that you use it (the pane's buttons)
   python pane.py --research KEY [--session ID]     search the web again for one analysed prompt (the pane's Look again button)
@@ -13,7 +14,7 @@ next due) is kept in ~/.claude/coach/pane-<session>.json. When a standalone pane
 import argparse, json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import coach, discover, library, review, watch
+import coach, discover, drafts, library, review, watch
 
 LOCK_SECONDS = 30   # a tick holding the lock longer than this died; the next one takes over
 
@@ -97,19 +98,36 @@ def tick(session, width=80, io=None, now=None, project=None):
         state, glyph, _kind, words = watch.status(e, st, ui)
         entries.append({"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words,
                         "text": e["text"], "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, i, e, iw, acts=True)]})
+    unsent = None
+    sent = [r for r in coach.load_full(coach.HIST) if r[3] == st["session"]] if st["session"] else []
+    d = drafts.pending(st["session"], max(r[0] for r in sent) if sent else None, [r[2] for r in sent]) if st["session"] else None
+    if d:
+        e = dict(watch.entry_for(float(d.get("ts", 0)), "", d.get("text", ""), None, {"advice": d["advice"]}, {}, "unsent"), unsent=True)
+        state, glyph, _kind, words = watch.status(e, st, ui)
+        unsent = {"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words, "text": e["text"],
+                  "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, len(st["entries"]) - 1, e, iw, acts=True)]}
     skill = next((x["slug"] for x in st["insights"] if x.get("slug")), None)
-    return {"ai": st["ai"], "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries,
+    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
+
+
+def hold_for(project=None):
+    """The hold mode in effect here: 'rewrite' needs Claude, so without panel AI or in an opted-out project it holds vague prompts only."""
+    m = coach.hold_mode()
+    # no project named: the folder this runs in, which is the session's (the pane module runs pane.py there)
+    if m == "rewrite" and (not coach.ai_on() or coach.llm_off(project or os.getcwd())): return "vague"
+    return m
 
 
 def score(draft, project=None):
     """The hint under the prompt box for a draft being typed, and a saved prompt like it: local only, no lock, no state."""
     words = len(coach.body(draft).split())
     command = draft.lstrip()[:1] in ("!", "#") or coach.BUILTIN.match(draft.strip())   # a shell line, a memory note, a setting
-    if not words or command or not coach.hints_on(): return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None}
+    mode = hold_for(project)
+    if not words or command or not coach.hints_on(): return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": mode}
     return {"meter": watch.meter(draft), "hint": coach.hint_for(draft, beginner=coach.level() == "beginner"), "words": words,
-            "hold": coach.hold_on(), "match": library.match(draft, project) if project else None}            # hold rides with the draft
+            "hold": mode == "vague", "match": library.match(draft, project) if project else None, "mode": mode}   # hold rides with the draft
 
 
 def main(argv):
@@ -120,8 +138,10 @@ def main(argv):
     ap.add_argument("--outcome", choices=("aborted", "next", "done"), help="from the pane module: a turn you interrupted (the prompt on stdin), "
                     "your next prompt ({prev, text} JSON on stdin), or a turn that ended normally ({text, project}); recorded locally, nothing "
                     "is printed or sent")
+    ap.add_argument("--rewrite", action="store_true", help="hold rewrite: the draft on stdin -> Claude's better version as JSON {after, advice}, "
+                    "saved for the pane; refused unless hold rewrite is on here")
     ap.add_argument("--score", action="store_true", help="the draft on stdin -> its meter and hint as JSON (nothing is saved or sent)")
-    ap.add_argument("--project", help="with --score or --json: the session's folder, for its saved prompts")
+    ap.add_argument("--project", help="with --score, --rewrite or --json: the session's folder, for its saved prompts")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
     if a.library:
@@ -144,6 +164,13 @@ def main(argv):
                         library.followup(str(d.get("text", "")), prev=str(d.get("prev", "")), project=d.get("project"))
         except (ValueError, OSError): pass                    # evidence is a bonus: never fail the pane over it
         return 0
+    if a.rewrite:
+        draft = sys.stdin.buffer.read().decode("utf-8", "replace")
+        if hold_for(a.project) != "rewrite": print("rewrite is off here", file=sys.stderr); return 1
+        if not draft.strip(): print("nothing to rewrite", file=sys.stderr); return 1
+        import drafts
+        try: sys.stdout.write(json.dumps(drafts.rewrite(draft, a.session or "", a.project))); return 0
+        except (RuntimeError, ValueError, OSError) as e: print(str(e)[:120] or "the rewrite failed", file=sys.stderr); return 1
     if a.score:
         # bytes in, ASCII out: right whatever the console code page (cp1252 on Windows), and JSON.parse reads the escapes
         sys.stdout.write(json.dumps(score(sys.stdin.buffer.read().decode("utf-8", "replace"), a.project))); return 0

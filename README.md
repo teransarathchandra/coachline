@@ -75,7 +75,7 @@ For a new task, coachline names the **skills and plugins** you have that fit, th
 
   <img src="docs/assets/library.gif" alt="The panel's own frames: l opens the Library of three saved prompts, the second is chosen and c copies it" width="100%">
 
-- **Hold**, if you turn it on: a clearly vague prompt stops at Enter with what it lacks. Enter again sends it as is.
+- **Hold**, if you turn it on: a clearly vague prompt stops at Enter with what it lacks. Enter again sends it as is. With `/coach hold rewrite`, every prompt stops at Enter and Claude's better version lands in your prompt box; Enter again sends what the box holds.
 
   <img src="docs/assets/hold.gif" alt="Illustration: with hold on, Enter on &quot;clean this up properly&quot; is held with what it lacks and the text stays in the box; Enter again sends it" width="100%">
 

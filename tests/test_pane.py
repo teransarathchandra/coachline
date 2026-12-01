@@ -4,8 +4,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-import coach, pane  # noqa: E402
-from test_watch import history, VAGUE, SOLID  # noqa: E402
+import coach, drafts, pane  # noqa: E402
+from test_watch import history, T0, VAGUE, SOLID  # noqa: E402
 
 NOTICE = "Claude analysis is on: prompts go redacted to your subscription, task topics to web search · /coach panel-ai off"
 
@@ -19,18 +19,19 @@ class FakeIO:
 class Tick(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); c = self.cfg = self.tmp.name
-        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK)
+        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS)
         coach.CONFIG, coach.HIST, coach.STATE = c, os.path.join(c, "history.jsonl"), os.path.join(c, "coach")
         coach.USER_CFG, coach.ALIVE = os.path.join(coach.STATE, "config.json"), os.path.join(coach.STATE, "watch.alive")
         coach.REWRITES, coach.LEARNED = os.path.join(coach.STATE, "rewrites.jsonl"), os.path.join(coach.STATE, "learned.json")
         coach.REVIEW_LOCK = os.path.join(coach.STATE, "review.running")
+        coach.DRAFTS = os.path.join(coach.STATE, "drafts.jsonl")
         os.makedirs(coach.STATE)
         self.env = mock.patch.dict(os.environ, {"COACHLINE_PLATFORM": "Darwin"}); self.env.start()
         self.io = FakeIO()
 
     def tearDown(self):
         self.env.stop()
-        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK) = self.saved
+        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS) = self.saved
         self.tmp.cleanup()
 
     def tick(self, session="s1", now=None):
@@ -57,7 +58,7 @@ class Tick(unittest.TestCase):
         self.assertIsNotNone(vague["hint"]); self.assertEqual(len(vague["meter"]), 5); self.assertEqual(vague["words"], 4)
         self.assertIsNone(self.score(SOLID)["hint"])
         self.assertEqual(self.score("x")["words"], 1)
-        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None})
+        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"})
         self.assertEqual(self.score("請求モジュールの税計算を地域ごとに見直して、拡張しにくいので読みやすく直してください")["words"], 1)   # UTF-8 in, whatever the code page
 
     def test_score_keeps_the_draft_off_disk(self):
@@ -71,8 +72,64 @@ class Tick(unittest.TestCase):
         coach.set_setting("hold", True)
         self.assertIs(self.score("fix it now please")["hold"], True)
 
+    def test_score_carries_the_hold_mode(self):
+        self.assertEqual(self.score("fix it now please")["mode"], "off")
+        coach.set_setting("hold", True)
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "vague"); self.assertIs(d["hold"], True)
+        coach.set_setting("hold", "rewrite")
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "rewrite"); self.assertIs(d["hold"], False)
+        coach.set_setting("hints", False)
+        self.assertEqual(self.score("fix it now please")["mode"], "rewrite")             # known even with the hint off
+
+    def test_rewrite_falls_back_to_vague_without_claude(self):
+        coach.set_setting("hold", "rewrite"); coach.set_setting("panel_ai", False)
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "vague"); self.assertIs(d["hold"], True)
+        coach.set_setting("panel_ai", True)
+        saved = coach.OFF; coach.OFF = os.path.join(coach.STATE, "llm-off.txt")
+        try:
+            with open(coach.OFF, "w") as f: f.write("secret\n")
+            self.assertEqual(pane.score("fix it now please", "/w/secret")["mode"], "vague")
+            self.assertEqual(pane.score("fix it now please", "/w/open")["mode"], "rewrite")
+        finally:
+            coach.OFF = saved
+
+    def test_the_pane_state_carries_the_hold_mode(self):
+        history(self.cfg, [("s1", "p", SOLID)])
+        self.assertEqual(self.tick()["hold"], "off")
+        coach.set_setting("hold", "rewrite")
+        self.assertEqual(self.tick()["hold"], "rewrite")
+
+    def drafted(self, text, after, ts, session="s1"):
+        """A rewrite made before send, as drafts.rewrite saves it."""
+        with open(coach.DRAFTS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts, "session": session, "text": text, "keys": [drafts.sha(text), drafts.sha(after)],
+                                "advice": {"task": "bugfix", "tips": ["name the file"], "after": after}}) + "\n")
+
+    def test_a_sent_rewritten_prompt_is_not_analysed_again(self):
+        after = "Fix the login redirect in src/auth.ts so it returns to the page you came from"
+        for sent in (after, VAGUE):
+            with self.subTest(sent=sent):
+                if os.path.exists(coach.DRAFTS): os.remove(coach.DRAFTS)
+                self.drafted(VAGUE, after, T0 / 1000 - 5)
+                history(self.cfg, [("s1", "p", sent)])
+                e = self.tick()["entries"][-1]
+                self.assertEqual(e["state"], "done"); self.assertTrue(e["after"].startswith(after))
+                self.assertEqual(self.io.enhanced, [])
+
+    def test_tick_shows_a_rewrite_not_sent_yet(self):
+        after = "Fix the login redirect in src/auth.ts"
+        history(self.cfg, [("s1", "p", SOLID)])
+        self.drafted(VAGUE, after, T0 / 1000 + 10)
+        self.drafted("another session's draft here", "not for s1", T0 / 1000 + 20, session="s2")
+        u = self.tick()["unsent"]
+        self.assertEqual(u["words"], "not sent yet"); self.assertEqual(u["state"], "unsent"); self.assertEqual(u["after"], after)
+        self.assertTrue(any(after in l[2] for l in u["lines"]))
+        history(self.cfg, [("s1", "p", SOLID), ("s1", "p", after)])          # sent 90 s later
+        self.assertIsNone(self.tick()["unsent"])
+        self.assertIsNone(self.tick(session="s3")["unsent"])
+
     def test_score_is_quiet_for_commands_and_with_hints_off(self):
-        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None}
+        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"}
         for draft in ("!git status --short now", "# always use pnpm here", "/model sonnet please now"):
             self.assertEqual(self.score(draft), nothing, draft)
         coach.set_setting("hints", False)
