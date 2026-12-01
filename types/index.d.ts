@@ -22,6 +22,10 @@ export type PaneState = {
   skill: string | null
   notice: string | null
   hints?: boolean
+  // what Enter does first here (hold): rewrite falls back to vague without Claude
+  hold?: 'off' | 'vague' | 'rewrite'
+  // hold rewrite: Claude's better version of a prompt not sent yet, until a prompt is sent in this session
+  unsent?: PaneEntry | null
   library?: { id: string; text: string; uses: number }[]
 }
 

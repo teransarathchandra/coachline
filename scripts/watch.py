@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import advisor
 import coach
 import discover
+import drafts
 import library
 import memory
 import review
@@ -231,22 +232,31 @@ def build(path, session=None, notice=True):
         gap = None if prev is None else ts - prev; prev = ts
         if sid == cur: here = proj                                         # this thread's folder: whose Library to show
         if sid != cur or not coach.scorable(text) or text.startswith("/coach"): continue
-        fails = [n for n, fn in coach.RULES if not fn(text, gap)]
-        key = coach.prompt_key((ts, proj, text)); rec = aft.get(key) or {}; adv = rec.get("advice") or {}
-        after = adv.get("after") or (re.sub(r"^AFTER:\s*", "", rec.get("text", "")).strip() if rec.get("text") else "")
-        items = [dict(x, status=mem.get(memory.item_id(x))) for x in rec.get("discovery") or []
-                 if isinstance(x, dict) and x.get("url") and mem.get(memory.item_id(x)) != "dismissed"]
-        refs = discover.references(items) if after else ""
-        st["entries"].append({"ts": ts, "key": key, "text": tidy(coach.redact(text))[:2000], "fails": fails,
-                              "fixes": [f"{n}: {coach.FIX[n]}" for n in fails], "advice": adv, "after": after + ("\n\n" + refs if refs else ""),
-                              "refs": bool(refs), "items": items, "disc": discover.lines(items, 200, numbered=True),
-                              "error": None if adv else rec.get("error"), "off": coach.llm_off(proj), "advisable": coach.advisable(text, fails)})
+        key = coach.prompt_key((ts, proj, text)); rec = aft.get(key)
+        if not rec:                                                        # rewritten before it was sent (hold rewrite): no second call
+            adv = drafts.lookup(text)
+            rec = {"advice": adv} if adv else {}
+        st["entries"].append(entry_for(ts, proj, text, gap, rec, mem, key))
     st["research_paused"] = discover.paused_until() if st["ai"] else None
     st["insights"] = insights(st["entries"], rows, L)
     st["evidence"] = coach.evidence_line(rows)
     st["library"] = library.entries(here)[:50] if here else []
     st["notice"] = coach.notice(cur) if notice and cur else None
     return st
+
+
+def entry_for(ts, proj, text, gap, rec, mem, key):
+    """One prompt's entry: what the rules say, and Claude's analysis (rec: its rewrites.jsonl record, or {})."""
+    fails = [n for n, fn in coach.RULES if not fn(text, gap)]
+    adv = rec.get("advice") or {}
+    after = adv.get("after") or (re.sub(r"^AFTER:\s*", "", rec.get("text", "")).strip() if rec.get("text") else "")
+    items = [dict(x, status=mem.get(memory.item_id(x))) for x in rec.get("discovery") or []
+             if isinstance(x, dict) and x.get("url") and mem.get(memory.item_id(x)) != "dismissed"]
+    refs = discover.references(items) if after else ""
+    return {"ts": ts, "key": key, "text": tidy(coach.redact(text))[:2000], "fails": fails,
+            "fixes": [f"{n}: {coach.FIX[n]}" for n in fails], "advice": adv, "after": after + ("\n\n" + refs if refs else ""),
+            "refs": bool(refs), "items": items, "disc": discover.lines(items, 200, numbered=True),
+            "error": None if adv else rec.get("error"), "off": coach.llm_off(proj), "advisable": coach.advisable(text, fails)}
 
 
 def signature(st):
@@ -264,6 +274,7 @@ def stamp(ts):
 
 def status(e, st, ui):
     """(state, glyph, colour kind, words) for one prompt."""
+    if e.get("unsent"): return ("unsent",) + GLYPHS["pending"] + ("not sent yet",)
     if e["advice"]: return ("done",) + GLYPHS["done"] + ("analysed",)
     if e["error"]: return ("error",) + GLYPHS["error"] + ("analysis failed",)
     if e["off"]: return ("off",) + GLYPHS["off"] + ("opted out of Claude",)

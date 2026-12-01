@@ -14,7 +14,7 @@ next due) is kept in ~/.claude/coach/pane-<session>.json. When a standalone pane
 import argparse, json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import coach, discover, library, review, watch
+import coach, discover, drafts, library, review, watch
 
 LOCK_SECONDS = 30   # a tick holding the lock longer than this died; the next one takes over
 
@@ -98,8 +98,16 @@ def tick(session, width=80, io=None, now=None, project=None):
         state, glyph, _kind, words = watch.status(e, st, ui)
         entries.append({"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words,
                         "text": e["text"], "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, i, e, iw, acts=True)]})
+    unsent = None
+    sent = [r[0] for r in coach.load_full(coach.HIST) if r[3] == st["session"]] if st["session"] else []
+    d = drafts.pending(st["session"], max(sent) if sent else None) if st["session"] else None
+    if d:
+        e = dict(watch.entry_for(float(d.get("ts", 0)), "", d.get("text", ""), None, {"advice": d["advice"]}, {}, "unsent"), unsent=True)
+        state, glyph, _kind, words = watch.status(e, st, ui)
+        unsent = {"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words, "text": e["text"],
+                  "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, len(st["entries"]) - 1, e, iw, acts=True)]}
     skill = next((x["slug"] for x in st["insights"] if x.get("slug")), None)
-    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries,
+    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
 

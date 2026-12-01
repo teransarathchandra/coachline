@@ -4,8 +4,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-import coach, pane  # noqa: E402
-from test_watch import history, VAGUE, SOLID  # noqa: E402
+import coach, drafts, pane  # noqa: E402
+from test_watch import history, T0, VAGUE, SOLID  # noqa: E402
 
 NOTICE = "Claude analysis is on: prompts go redacted to your subscription, task topics to web search · /coach panel-ai off"
 
@@ -19,18 +19,19 @@ class FakeIO:
 class Tick(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); c = self.cfg = self.tmp.name
-        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK)
+        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS)
         coach.CONFIG, coach.HIST, coach.STATE = c, os.path.join(c, "history.jsonl"), os.path.join(c, "coach")
         coach.USER_CFG, coach.ALIVE = os.path.join(coach.STATE, "config.json"), os.path.join(coach.STATE, "watch.alive")
         coach.REWRITES, coach.LEARNED = os.path.join(coach.STATE, "rewrites.jsonl"), os.path.join(coach.STATE, "learned.json")
         coach.REVIEW_LOCK = os.path.join(coach.STATE, "review.running")
+        coach.DRAFTS = os.path.join(coach.STATE, "drafts.jsonl")
         os.makedirs(coach.STATE)
         self.env = mock.patch.dict(os.environ, {"COACHLINE_PLATFORM": "Darwin"}); self.env.start()
         self.io = FakeIO()
 
     def tearDown(self):
         self.env.stop()
-        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK) = self.saved
+        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS) = self.saved
         self.tmp.cleanup()
 
     def tick(self, session="s1", now=None):
@@ -97,6 +98,35 @@ class Tick(unittest.TestCase):
         self.assertEqual(self.tick()["hold"], "off")
         coach.set_setting("hold", "rewrite")
         self.assertEqual(self.tick()["hold"], "rewrite")
+
+    def drafted(self, text, after, ts, session="s1"):
+        """A rewrite made before send, as drafts.rewrite saves it."""
+        with open(coach.DRAFTS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts, "session": session, "text": text, "keys": [drafts.sha(text), drafts.sha(after)],
+                                "advice": {"task": "bugfix", "tips": ["name the file"], "after": after}}) + "\n")
+
+    def test_a_sent_rewritten_prompt_is_not_analysed_again(self):
+        after = "Fix the login redirect in src/auth.ts so it returns to the page you came from"
+        for sent in (after, VAGUE):
+            with self.subTest(sent=sent):
+                if os.path.exists(coach.DRAFTS): os.remove(coach.DRAFTS)
+                self.drafted(VAGUE, after, T0 / 1000 - 5)
+                history(self.cfg, [("s1", "p", sent)])
+                e = self.tick()["entries"][-1]
+                self.assertEqual(e["state"], "done"); self.assertTrue(e["after"].startswith(after))
+                self.assertEqual(self.io.enhanced, [])
+
+    def test_tick_shows_a_rewrite_not_sent_yet(self):
+        after = "Fix the login redirect in src/auth.ts"
+        history(self.cfg, [("s1", "p", SOLID)])
+        self.drafted(VAGUE, after, T0 / 1000 + 10)
+        self.drafted("another session's draft here", "not for s1", T0 / 1000 + 20, session="s2")
+        u = self.tick()["unsent"]
+        self.assertEqual(u["words"], "not sent yet"); self.assertEqual(u["state"], "unsent"); self.assertEqual(u["after"], after)
+        self.assertTrue(any(after in l[2] for l in u["lines"]))
+        history(self.cfg, [("s1", "p", SOLID), ("s1", "p", after)])          # sent 90 s later
+        self.assertIsNone(self.tick()["unsent"])
+        self.assertIsNone(self.tick(session="s3")["unsent"])
 
     def test_score_is_quiet_for_commands_and_with_hints_off(self):
         nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"}
