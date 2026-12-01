@@ -985,6 +985,65 @@ test('hold never drops a prompt it cannot put back', async ($, on) => {
   expect(w.sent).toEqual(['fix it now please'])
 })
 
+// hold rewrite: Claude's better version of a prompt not sent yet is the card you follow until a prompt is sent
+const UNSENT = {
+  ...ENTRY, key: 'unsent', stamp: '15:31', glyph: '…', state: 'unsent', words: 'not sent yet', text: 'add a dark mode toggle to the settings page',
+  after: 'Add a dark mode toggle to src/settings.tsx',
+  lines: [['prompt', 'head', 'Your prompt', '15:31 · … not sent yet', null], ['prompt', 'prompt', 'add a dark mode toggle to the settings page', '', null],
+          ['', 'blank', '', '', null], ['enh', 'head', 'Enhanced prompt', '', 'copy'], ['enh', 'enh', 'Add a dark mode toggle to src/settings.tsx', '', null]],
+}
+const mountPane = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop' | 'vscode' = 'terminal') =>
+  $.ui.mount({ plugin: 'coachline', surface, component: 'Pane', requestId: 'coachline', props: {} as never })
+
+test('a prompt held for a rewrite shows as Not sent yet while you follow the newest prompt, and Use fills it', async ($, on) => {
+  const w = world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const ui = await mountPane($)
+  const seen = await shown(ui)
+  expect(seen).toContain('Not sent yet')
+  expect(seen).toContain('Add a dark mode toggle to src/settings.tsx')
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => (b as unknown as { key: string }).key)
+  expect(keys.includes('analyse') || keys.includes('research')).toBe(false)
+  await ui.press({ key: 'use' })
+  expect(w.fills.at(-1)?.text).toBe(UNSENT.after)
+})
+
+test('a thread prompt picked from the list shows instead, and the Not sent yet row brings the card back', async ($, on) => {
+  world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const ui = await mountPane($)
+  await ui.press({ key: 'e0' })
+  expect(await shown(ui)).not.toContain('Not sent yet')
+  await ui.press({ key: 'unsent' })
+  expect(await shown(ui)).toContain('Not sent yet')
+})
+
+test('the first prompt of a thread, held for a rewrite, shows as Not sent yet', async ($, on) => {
+  world(on, { out: STATE({ entries: [], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const seen = await shown(await mountPane($))
+  expect(seen).toContain('Not sent yet')
+  expect(seen).not.toContain('Send a prompt: coachline coaches it here.')
+})
+
+test('every surface shows the Not sent yet card with the same words and buttons', async ($, on) => {
+  world(on, { out: STATE({ entries: [CARD], unsent: UNSENT }) })
+  await $.session.start(START)
+  await settle()
+  const seen: Record<string, string[]> = {}
+  for (const surface of SURFACES) {
+    const ui = await mountPane($, surface)
+    seen[surface] = [...(await shown(ui)), ...(await ui.findAll({ type: 'Button' })).map(b => `key ${(b as unknown as { key: string }).key}`)]
+    await ui.unmount()
+  }
+  expect(seen.terminal).toContain('Not sent yet')
+  expect(seen.desktop).toEqual(seen.terminal)
+  expect(seen.vscode).toEqual(seen.terminal)
+})
+
 // hold rewrite: every prompt stops at Enter, Claude's better version lands in the box, and the second Enter sends what the box holds
 const DRAFT = 'add a dark mode toggle to the settings page'
 const AFTER = 'Add a dark mode toggle to src/settings.tsx. [ASK: which themes]'

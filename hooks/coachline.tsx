@@ -459,7 +459,7 @@ export const register: Register = on => {
       note ? <Text key="msg" dimColor>{note}</Text> : null,
       s.notice && !s.entries.length ? <Text key="notice" dimColor>{s.notice}</Text> : null,
     ]
-    if (!s.entries.length) {
+    if (!s.entries.length && !s.unsent) {
       return (
         <Box flexDirection="column" gap={app ? sp('sm', 0.5) : 0}>
           {header}
@@ -470,8 +470,10 @@ export const register: Register = on => {
     }
 
     const at = await read($, sel)
-    const i = at < 0 || at >= s.entries.length ? s.entries.length - 1 : at
-    const cur: PaneEntry | undefined = s.entries[i]
+    // hold rewrite: the better version of a prompt not sent yet is the card you follow (sel -1) until a prompt is sent
+    const unsent = s.unsent && at < 0 ? s.unsent : null
+    const i = unsent ? -1 : at < 0 || at >= s.entries.length ? s.entries.length - 1 : at
+    const cur: PaneEntry | undefined = unsent ?? s.entries[i]
     if (!cur) return <Text dimColor>coachline: loading…</Text>
     const isFull = await read($, full)
     const isLibrary = await read($, showLibrary)
@@ -643,15 +645,19 @@ export const register: Register = on => {
         ])]
       : sections(cur.lines).map((sec, n) => box(sec, n, sec.rows.map((l, k) => line(l, n * 1000 + k))))
     // watch.py's card names keys ("press e"); here one Analyse button stands for them, whatever the prompt's state
-    const canAnalyse = !cur.after && cur.state !== 'off' && !isLibrary
+    const canAnalyse = !cur.after && cur.state !== 'off' && !isLibrary && !unsent
+    const unsentTitle = unsent && !isLibrary
+      ? (app ? <Text key="unsent" size="footnote" weight="semibold" bold color={accentOf.enh}>Not sent yet</Text>
+        : <Text key="unsent" bold color={SECTION_COLOR.enh}>Not sent yet</Text>)
+      : null
 
     return (
       <Box flexDirection="column" gap={app ? sp('sm', 0.5) : 0}>
         {header}
-        <Box flexDirection="column" marginY={app ? 0 : 1} gap={app ? sp('sm', 0.5) : 1}>{card}</Box>
+        <Box flexDirection="column" marginY={app ? 0 : 1} gap={app ? sp('sm', 0.5) : 1}>{unsentTitle}{card}</Box>
         {canAnalyse && <Button key="analyse" label={cur.state === 'pending' ? 'Analyse again' : 'Analyse'}
           variant={app ? 'primary' : undefined} onPress={analyse} />}
-        {s.research && !!cur.after && cur.state !== 'off' && !isLibrary && <Button key="research" label="Look again on the web" onPress={research} />}
+        {s.research && !!cur.after && cur.state !== 'off' && !isLibrary && !unsent && <Button key="research" label="Look again on the web" onPress={research} />}
         <Button key="library" label={isLibrary ? 'Back to the prompt' : `Library (${saved.length})`} onPress={() => update($, showLibrary, v => !v)} />
         {s.patterns.length > 0 && (
           <Box flexDirection="column" gap={app ? sp('xs', 0.25) : 0}>
@@ -667,6 +673,10 @@ export const register: Register = on => {
             <Button key={`e${n}`} label={`${n === i ? '›' : ' '} ${x.glyph} ${x.stamp}  ${x.text.replace(/\s+/g, ' ').slice(0, Math.max(10, width - (app ? 0 : 16)))}`}
               dimColor={app && n !== i ? true : undefined} onPress={() => update($, sel, () => n)} />
           ))}
+          {s.unsent && (
+            <Button key="unsent" label={`${unsent ? '›' : ' '} ${s.unsent.glyph} not sent yet  ${s.unsent.text.replace(/\s+/g, ' ').slice(0, Math.max(10, width - (app ? 0 : 30)))}`}
+              dimColor={app && !unsent ? true : undefined} onPress={() => update($, sel, () => -1)} />
+          )}
         </Box>
         {footer}
       </Box>
