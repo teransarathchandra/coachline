@@ -27,6 +27,17 @@ let held = { text: '', at: -Infinity }
 let back: string | null = null
 const twice = (box: string, text: string) => box.trim() !== text.trim() && box.replace(text, '').trim() === text.trim()
 const ARM_MS = 5000       // Use over a draft: the second press within this replaces it
+// hold rewrite: the first Enter holds the prompt and asks Claude for a better version, which lands in the box; the next Enter sends
+// what the box holds. 'vague' is the hold above; 'rewrite' falls back to it where pane.py says Claude is not to be asked
+type Mode = 'off' | 'vague' | 'rewrite'
+let mode: Mode = 'off'      // from pane.py's last answer (a score or the pane state)
+let passNext = false        // a prompt was held: the next Enter goes through, whatever the box holds
+let rewriting: { text: string } | null = null
+let pinned: string | null = null     // the text whose line under the box the rewrite owns: a pause-score leaves it alone
+const REWRITE_MS = 60000
+const DROP_REWRITE = 'coachline is writing a better prompt: press Enter again to send yours as is'
+const WAITING = '· coachline is writing a better prompt… Enter sends yours as is'
+const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length
 const ASK = /\[ASK:[^\]]*\]/g
 let armedAt = -Infinity
 
@@ -109,12 +120,12 @@ async function python($: EngineInterface): Promise<string[] | null> {
   return null
 }
 
-async function run($: EngineInterface, args: string[], stdin?: string): Promise<Run> {
+async function run($: EngineInterface, args: string[], stdin?: string, timeoutMs?: number): Promise<Run> {
   const p = await python($)
   if (!p) return { ok: false, err: NO_PYTHON }
   try {
     // a draft to score waits 3 s at most: a hung Python must not hold the hint for long
-    const r = await $.process.run([...p, `${$.plugin.root}/scripts/pane.py`, ...args], stdin === undefined ? { timeoutMs: 20000 } : { timeoutMs: 3000, stdin })
+    const r = await $.process.run([...p, `${$.plugin.root}/scripts/pane.py`, ...args], stdin === undefined ? { timeoutMs: timeoutMs ?? 20000 } : { timeoutMs: timeoutMs ?? 3000, stdin })
     if (r.exitCode !== 0) {
       const last = r.stderr.trim().split('\n').pop() || `pane.py exited ${r.exitCode}`
       return { ok: false, err: `coachline: ${last} · run /coach doctor` }
@@ -164,6 +175,7 @@ async function refreshOnce($: EngineInterface): Promise<PaneState | null> {
   }
   await update($, error, () => '')
   await update($, state, () => s)
+  if (s.hold) mode = s.hold
   // an analysis or this session's web research still to come: keep checking, since the turn may go on long after either lands
   const waiting = s.entries.length < want && (await $.clock.now()) < wantUntil
   const busy = s.entries.some(e => e.state === 'pending') || !!s.researching || waiting
@@ -209,7 +221,8 @@ function schedule($: EngineInterface, draft: string) {
   planned = draft
   waiting?.cancel(); waiting = null
   // the drawn line is reused until the hint changes: a tail for another draft must go now, not when the next score lands
-  void update($, hint, h => (h && h.draft === draft ? h : null)).catch(ignore)
+  // and the rewrite's line stays with the text it was set for, through Claude Code's hand-back of a held prompt
+  void update($, hint, h => (h && (h.draft === draft || h.draft === pinned) ? h : null)).catch(ignore)
   if (!draft.trim()) return
   waiting = $.clock.after(DEBOUNCE_MS, () => {
     waiting = null
@@ -232,8 +245,9 @@ async function score($: EngineInterface, draft: string) {
     const p = await folder($)
     const r = await run($, p ? ['--score', '--project', p] : ['--score'], draft)
     if (!r.ok) return
-    const d = JSON.parse(r.out) as { meter: string | null; hint: string | null; words: number; hold?: boolean; match?: { id: string; text: string } | null }
-    if ((await $.prompt.read()).text !== draft) return
+    const d = JSON.parse(r.out) as { meter: string | null; hint: string | null; words: number; hold?: boolean; mode?: Mode; match?: { id: string; text: string } | null }
+    if (d.mode) mode = d.mode
+    if ((await $.prompt.read()).text !== draft || pinned === draft) return
     const tail = d.meter && d.words >= 3 ? `· ${d.meter}${d.hint ? `  ${d.hint}` : ''}${d.match ? '  ↻ similar prompt worked before' : ''}` : null
     await update($, hint, () => ({ draft, tail, hint: d.words >= 3 ? d.hint : null, hold: !!d.hold }))
   } finally {
@@ -270,12 +284,41 @@ async function fillBox($: EngineInterface, text: string, surface: string): Promi
   return c.isCopied ? { note: `copied instead: ${why}`, done: true } : { note: NO_CLIPBOARD, done: false }
 }
 
+// The held prompt's better version, from pane.py --rewrite (the draft on stdin). It lands in the box only while the box still holds the
+// prompt as it was held and no Enter has sent it since; otherwise it waits in the pane's "Not sent yet" card.
+async function rewrite($: EngineInterface, text: string): Promise<void> {
+  const p = await folder($)
+  const r = await run($, ['--rewrite', '--session', await $.session.id(), ...(p ? ['--project', p] : [])], text, REWRITE_MS)
+  let after = ''
+  if (r.ok) {
+    try {
+      after = String((JSON.parse(r.out) as { after?: string }).after ?? '').trim()
+    } catch {
+      // a bad answer: as a failure
+    }
+  }
+  const here = passNext && rewriting?.text === text && (await $.prompt.read()).text === text
+  if (rewriting?.text === text) rewriting = null
+  if (here && after) {
+    const decorations = [...after.matchAll(ASK)].map(m => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length, bold: true }))
+    if ((await $.prompt.fill({ text: after, mode: 'replace', decorations })).isFilled) {
+      pinned = after
+      const tail = after.includes('[ASK:') ? '· better prompt in the box: fill [ASK], then Enter' : '· better prompt in the box: Enter sends it'
+      await update($, hint, () => ({ draft: after, tail, hint: null, hold: false }))
+    }
+  } else if (here) {
+    await update($, hint, () => ({ draft: text, tail: "· couldn't write a better prompt: Enter sends yours", hint: null, hold: false }))
+  }
+  if (active) void refresh($).catch(ignore)
+}
+
 export const register: Register = on => {
   // The terminal's pane, but not the Windows terminal's, which has watch.py's panel. The desktop app and the editors' Claude Code
   // extension run their session as an SDK host does (no surface, not interactive) and attach afterwards, after its first
   // prompt: session.attach; at a reload they are already attached
   on('session.start', async ($, e, next) => {
     last = null; running = null; asked = false; held = { text: '', at: -Infinity }; back = null     // a new conversation (/clear, a resume)
+    passNext = false; rewriting = null; pinned = null
     project = e.cwd
     const r = await next(e)
     if ((e.isInteractive && (await $.env.get('OS')) !== 'Windows_NT') || (await $.session.surfaces()).some(x => APPS.includes(x))) wake($)
@@ -289,10 +332,22 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    const human = !e.origin || HUMAN.includes(e.origin.kind)
+    // hold rewrite (opt-in): every prompt of yours that is a task, not a reply, a command or a steer while Claude works; and only
+    // when the text can go back in the box, so nothing is lost. The next Enter goes through
+    if (passNext && human) {
+      passNext = false; pinned = null
+    } else if (mode === 'rewrite' && human && !e.command && !e.attachments?.length && !/^\s*[!#]/.test(e.text) && words(e.text) >= 3 && !running
+      && (await $.prompt.fill({ text: e.text, mode: 'replace' })).isFilled) {
+      passNext = true; back = e.text; rewriting = { text: e.text }; pinned = e.text
+      await update($, hint, () => ({ draft: e.text, tail: WAITING, hint: null, hold: false }))
+      void rewrite($, e.text).catch(ignore)
+      return { drop: DROP_REWRITE }
+    }
     // hold (opt-in): only on the hint already worked out for exactly this text, so Enter never waits on Python; and only when the
     // text can go back in the box, so nothing is lost
     const h = await read($, hint)
-    if (h?.hold && h.hint && h.draft === e.text && !e.command && !e.attachments?.length && (!e.origin || HUMAN.includes(e.origin.kind))) {
+    if (mode !== 'rewrite' && h?.hold && h.hint && h.draft === e.text && !e.command && !e.attachments?.length && (!e.origin || HUMAN.includes(e.origin.kind))) {
       const now = await $.clock.now()
       if (!(held.text === e.text && now - held.at < HOLD_REARM_MS) && (await $.prompt.fill({ text: e.text, mode: 'replace' })).isFilled) {
         held = { text: e.text, at: now }; back = e.text
@@ -300,7 +355,7 @@ export const register: Register = on => {
       }
     }
     const r = await next(e)
-    if (r.drop === undefined && !e.command && (!e.origin || HUMAN.includes(e.origin.kind))) {
+    if (r.drop === undefined && !e.command && human) {
       const prev = last
       last = e.text
       if (prev && !asked) void run($, ['--outcome', 'next'], JSON.stringify({ prev, text: e.text, project })).catch(ignore)
