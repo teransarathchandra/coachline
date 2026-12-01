@@ -99,8 +99,8 @@ def tick(session, width=80, io=None, now=None, project=None):
         entries.append({"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words,
                         "text": e["text"], "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, i, e, iw, acts=True)]})
     unsent = None
-    sent = [r[0] for r in coach.load_full(coach.HIST) if r[3] == st["session"]] if st["session"] else []
-    d = drafts.pending(st["session"], max(sent) if sent else None) if st["session"] else None
+    sent = [r for r in coach.load_full(coach.HIST) if r[3] == st["session"]] if st["session"] else []
+    d = drafts.pending(st["session"], max(r[0] for r in sent) if sent else None, [r[2] for r in sent]) if st["session"] else None
     if d:
         e = dict(watch.entry_for(float(d.get("ts", 0)), "", d.get("text", ""), None, {"advice": d["advice"]}, {}, "unsent"), unsent=True)
         state, glyph, _kind, words = watch.status(e, st, ui)
@@ -115,7 +115,8 @@ def tick(session, width=80, io=None, now=None, project=None):
 def hold_for(project=None):
     """The hold mode in effect here: 'rewrite' needs Claude, so without panel AI or in an opted-out project it holds vague prompts only."""
     m = coach.hold_mode()
-    if m == "rewrite" and (not coach.ai_on() or coach.llm_off(project or "")): return "vague"
+    # no project named: the folder this runs in, which is the session's (the pane module runs pane.py there)
+    if m == "rewrite" and (not coach.ai_on() or coach.llm_off(project or os.getcwd())): return "vague"
     return m
 
 

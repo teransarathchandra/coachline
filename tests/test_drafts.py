@@ -1,4 +1,5 @@
 import json, os, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -26,12 +27,13 @@ class Drafts(unittest.TestCase):
         (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.DRAFTS, coach.OFF) = self.saved
         self.tmp.cleanup()
 
-    def rewrite(self, draft, project="/w", mode="ok", answer=ANSWER):
+    def rewrite(self, draft, project="/w", mode="ok", answer=ANSWER, cwd=None):
         """pane.py --rewrite, the draft on stdin as the pane module sends it."""
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
         env.update(CLAUDE_CONFIG_DIR=self.cfg, COACHLINE_CLAUDE=f'"{PY}" "{FAKE}"', FAKE_LOG=self.log, FAKE_JSON=answer, FAKE_MODE=mode)
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "pane.py"), "--rewrite", "--session", "s1", "--project", project],
-                           input=draft.encode("utf-8"), capture_output=True, env=env)
+        where = ["--project", project] if project else []
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "pane.py"), "--rewrite", "--session", "s1", *where],
+                           input=draft.encode("utf-8"), capture_output=True, env=env, cwd=cwd)
         r.stdout, r.stderr = r.stdout.decode("ascii"), r.stderr.decode("utf-8", "replace")
         return r
 
@@ -66,6 +68,37 @@ class Drafts(unittest.TestCase):
         with open(coach.OFF, "w") as f: f.write("secret\n")
         self.assertEqual(self.rewrite(DRAFT, project="/w/secret").returncode, 1)
         self.assertEqual(self.sent(), "")
+
+    def test_rewrite_without_a_project_checks_the_folder_it_runs_in(self):
+        with open(coach.OFF, "w") as f: f.write("secret\n")
+        private = os.path.join(self.cfg, "secret"); os.makedirs(private)
+        self.assertEqual(self.rewrite(DRAFT, project=None, cwd=private).returncode, 1)
+        self.assertEqual(self.sent(), "")
+
+    def test_rewrite_fits_the_60_second_cap_even_with_its_retry(self):
+        import advisor
+        seen = {}
+        def advise(text, fails, timeout=120, model=None, context=()):
+            seen["timeout"] = timeout; return {"after": AFTER}
+        with mock.patch.object(advisor, "advise", advise):
+            drafts.rewrite(DRAFT, "s1", "/w")
+        self.assertLessEqual(seen["timeout"] * 2, 58)
+
+    def test_the_record_is_stamped_when_the_rewrite_starts(self):
+        import advisor
+        clock = iter([100.0, 200.0, 300.0])
+        slow = lambda *a, **k: (next(clock), {"after": AFTER})[1]               # Claude takes a while: the clock moves on
+        with mock.patch.object(advisor, "advise", slow), mock.patch.object(drafts.time, "time", lambda: next(clock)):
+            drafts.rewrite(DRAFT, "s1", "/w")
+        self.assertEqual(drafts.pending("s1", None)["ts"], 100.0)
+
+    def test_a_rewrite_already_sent_is_not_pending(self):
+        with open(coach.DRAFTS, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": 100.0, "session": "s1", "text": DRAFT, "keys": [drafts.sha(DRAFT), drafts.sha(AFTER)],
+                                "advice": {"after": AFTER}}) + "\n")
+        self.assertIsNone(drafts.pending("s1", 50.0, sent=[DRAFT]))
+        self.assertIsNone(drafts.pending("s1", 50.0, sent=[AFTER + "\n"]))
+        self.assertIsNotNone(drafts.pending("s1", 50.0, sent=["something else"]))
 
     def test_rewrite_keeps_secrets_out_of_the_store(self):
         self.assertEqual(self.rewrite("deploy with sk-test1234567890abcdef1234 to staging now").returncode, 0)

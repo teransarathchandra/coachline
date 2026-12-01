@@ -9,6 +9,7 @@ import hashlib, json, os, time
 import coach
 
 KEEP = 200     # drafts.jsonl keeps its newest lines (coach.sweep)
+TRY_SECONDS = 28   # per advisor try: with its one retry on a non-JSON answer, inside the pane's 60 s cap
 
 
 def sha(text):
@@ -31,12 +32,13 @@ def _records():
 def rewrite(text, session, project=None):
     """The advisor's answer for a draft: {"after", "advice"}, saved for the pane. Raises RuntimeError or ValueError (no better prompt)."""
     import advisor
+    started = time.time()     # when you held it: an Enter after this sent it, whenever Claude answers
     rows = coach.load_full(coach.HIST)
     fails = [n for n, fn in coach.RULES if not fn(text, None)]
-    adv = advisor.advise(coach.redact(text), fails, timeout=55, context=coach.thread_context(rows, session))
+    adv = advisor.advise(coach.redact(text), fails, timeout=TRY_SECONDS, context=coach.thread_context(rows, session))
     after = adv.get("after", "").strip()
     if not after: raise ValueError("Claude gave no better prompt")
-    rec = {"ts": time.time(), "session": session or "", "text": coach.redact(text)[:2000], "keys": [sha(text), sha(after)], "advice": adv}
+    rec = {"ts": started, "session": session or "", "text": coach.redact(text)[:2000], "keys": [sha(text), sha(after)], "advice": adv}
     os.makedirs(os.path.dirname(coach.DRAFTS), exist_ok=True)
     with open(coach.DRAFTS, "a", encoding="utf-8") as f: f.write(json.dumps(rec) + "\n")
     return {"after": after, "advice": adv}
@@ -48,9 +50,12 @@ def lookup(text):
     return next((r["advice"] for r in reversed(_records()) if k in (r.get("keys") or [])), None)
 
 
-def pending(session, last_sent_ts):
-    """The newest rewrite of this session made after its last sent prompt (any when none was sent), else None."""
+def pending(session, last_sent_ts, sent=()):
+    """The newest rewrite of this session made after its last sent prompt (any when none was sent) whose draft or enhanced prompt was
+    not sent (sent: the session's sent texts), else None."""
+    done = {sha(t) for t in sent}
     for r in reversed(_records()):
         if r.get("session") != session: continue
-        return r if last_sent_ts is None or float(r.get("ts", 0)) > last_sent_ts else None
+        fresh = last_sent_ts is None or float(r.get("ts", 0)) > last_sent_ts
+        return r if fresh and not done.intersection(r.get("keys") or []) else None
     return None

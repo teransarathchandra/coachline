@@ -285,8 +285,22 @@ async function fillBox($: EngineInterface, text: string, surface: string): Promi
 }
 
 // The held prompt's better version, from pane.py --rewrite (the draft on stdin). It lands in the box only while the box still holds the
-// prompt as it was held and no Enter has sent it since; otherwise it waits in the pane's "Not sent yet" card.
+// prompt as it was held and no Enter has sent it since; otherwise it waits in the pane's "Not sent yet" card. Whatever happens, the line
+// under the box stops saying it is writing.
 async function rewrite($: EngineInterface, text: string): Promise<void> {
+  let kept = false        // the box shows the better prompt or the failure: its line stays until you type
+  try {
+    kept = await land($, text)
+  } finally {
+    if (rewriting?.text === text) rewriting = null
+    if (!kept && pinned === text) {
+      pinned = null
+      await update($, hint, h => (h && h.tail === WAITING ? null : h)).catch(ignore)
+    }
+  }
+}
+
+async function land($: EngineInterface, text: string): Promise<boolean> {
   const p = await folder($)
   const r = await run($, ['--rewrite', '--session', await $.session.id(), ...(p ? ['--project', p] : [])], text, REWRITE_MS)
   let after = ''
@@ -299,17 +313,20 @@ async function rewrite($: EngineInterface, text: string): Promise<void> {
   }
   const here = passNext && rewriting?.text === text && (await $.prompt.read()).text === text
   if (rewriting?.text === text) rewriting = null
+  let kept = false
   if (here && after) {
     const decorations = [...after.matchAll(ASK)].map(m => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length, bold: true }))
     if ((await $.prompt.fill({ text: after, mode: 'replace', decorations })).isFilled) {
-      pinned = after
+      pinned = after; kept = true
       const tail = after.includes('[ASK:') ? '· better prompt in the box: fill [ASK], then Enter' : '· better prompt in the box: Enter sends it'
       await update($, hint, () => ({ draft: after, tail, hint: null, hold: false }))
     }
   } else if (here) {
     await update($, hint, () => ({ draft: text, tail: "· couldn't write a better prompt: Enter sends yours", hint: null, hold: false }))
+    kept = true
   }
   if (active) void refresh($).catch(ignore)
+  return kept
 }
 
 export const register: Register = on => {
@@ -337,7 +354,7 @@ export const register: Register = on => {
     // when the text can go back in the box, so nothing is lost. The next Enter goes through
     if (passNext && human) {
       passNext = false; pinned = null
-    } else if (mode === 'rewrite' && human && !e.command && !e.attachments?.length && !/^\s*[!#]/.test(e.text) && words(e.text) >= 3 && !running
+    } else if (mode === 'rewrite' && (!e.origin || e.origin.kind === 'composer') && !e.turnId && !e.wait && !e.isMeta && !e.command && !e.attachments?.length && !/^\s*[!#]/.test(e.text) && words(e.text) >= 3 && !running
       && (await $.prompt.fill({ text: e.text, mode: 'replace' })).isFilled) {
       passNext = true; back = e.text; rewriting = { text: e.text }; pinned = e.text
       await update($, hint, () => ({ draft: e.text, tail: WAITING, hint: null, hold: false }))

@@ -1160,6 +1160,28 @@ test('rewrite lets through short replies, commands, ! and # lines, attachments, 
   expect(w.filled).toEqual([])
 })
 
+test('rewrite lets through a prompt typed over a running turn, one asked to wait, a hidden one, and one from your phone', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  for (const e of [{ turnId: 't9' }, { wait: true }, { isMeta: true }, { origin: { kind: 'bridge' } }]) {
+    expect((await $.prompt.submit({ text: DRAFT, ...e } as never)).drop).toBeUndefined()
+  }
+  expect(w.rewrites).toEqual([])
+  expect((await $.prompt.submit({ text: DRAFT, origin: { kind: 'composer' } } as never)).drop).toBe(DROP)
+})
+
+test('after an answer that went to the panel, the box holding your prompt again shows no waiting line', async ($, on) => {
+  const w = rewriting(on)
+  await scoredDraft($, w)
+  await $.prompt.submit({ text: DRAFT })
+  w.box.text = `${DRAFT} in dark blue`
+  w.release()
+  await settle()
+  w.box.text = DRAFT
+  await draw($)
+  expect(w.tails.at(-1)).not.toBe(WAITING)
+})
+
 test('rewrite lands after Claude Code hands the prompt back doubled', async ($, on) => {
   const w = rewriting(on)
   await scoredDraft($, w)
