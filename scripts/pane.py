@@ -3,6 +3,7 @@
   python pane.py --json --session ID [--width N]   this thread's state as JSON; queues Claude's analysis when it is on
                                                    (--width 0: lines unwrapped, for a pane that wraps them itself)
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
+  python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
   python pane.py --mark dismissed|adopted ID       hide a web suggestion for good, or note that you use it (the pane's buttons)
   python pane.py --research KEY [--session ID]     search the web again for one analysed prompt (the pane's Look again button)
@@ -128,8 +129,10 @@ def main(argv):
     ap.add_argument("--outcome", choices=("aborted", "next", "done"), help="from the pane module: a turn you interrupted (the prompt on stdin), "
                     "your next prompt ({prev, text} JSON on stdin), or a turn that ended normally ({text, project}); recorded locally, nothing "
                     "is printed or sent")
+    ap.add_argument("--rewrite", action="store_true", help="hold rewrite: the draft on stdin -> Claude's better version as JSON {after, advice}, "
+                    "saved for the pane; refused unless hold rewrite is on here")
     ap.add_argument("--score", action="store_true", help="the draft on stdin -> its meter and hint as JSON (nothing is saved or sent)")
-    ap.add_argument("--project", help="with --score or --json: the session's folder, for its saved prompts")
+    ap.add_argument("--project", help="with --score, --rewrite or --json: the session's folder, for its saved prompts")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
     if a.library:
@@ -152,6 +155,13 @@ def main(argv):
                         library.followup(str(d.get("text", "")), prev=str(d.get("prev", "")), project=d.get("project"))
         except (ValueError, OSError): pass                    # evidence is a bonus: never fail the pane over it
         return 0
+    if a.rewrite:
+        draft = sys.stdin.buffer.read().decode("utf-8", "replace")
+        if hold_for(a.project) != "rewrite": print("rewrite is off here", file=sys.stderr); return 1
+        if not draft.strip(): print("nothing to rewrite", file=sys.stderr); return 1
+        import drafts
+        try: sys.stdout.write(json.dumps(drafts.rewrite(draft, a.session or "", a.project))); return 0
+        except (RuntimeError, ValueError, OSError) as e: print(str(e)[:120] or "the rewrite failed", file=sys.stderr); return 1
     if a.score:
         # bytes in, ASCII out: right whatever the console code page (cp1252 on Windows), and JSON.parse reads the escapes
         sys.stdout.write(json.dumps(score(sys.stdin.buffer.read().decode("utf-8", "replace"), a.project))); return 0

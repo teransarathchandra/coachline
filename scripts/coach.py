@@ -376,6 +376,7 @@ REWRITES = os.path.join(STATE, "rewrites.jsonl")  # append-only log of finished 
 REVIEW_LOCK = os.path.join(STATE, "review.running")  # review.py holds this while it runs
 STALE_DAYS = 7          # a per-tab or per-session file untouched this long belongs to a tab or session that is gone
 REWRITES_KEEP = 5000    # rewrites.jsonl keeps its newest lines; later lines win anyway
+DRAFTS = os.path.join(STATE, "drafts.jsonl")      # hold rewrite: Claude's better version of a prompt before it is sent (drafts.py)
 SWEPT = ("current-session-*.json", "watch-*.alive", "watch-*.launching", "pane-*.json", "pane-*.lock")
 OUTCOMES = os.path.join(STATE, "outcomes.jsonl")   # turns you interrupted, prompts your next one corrected: one line each, kept OUTCOME_DAYS
 OUTCOME_DAYS = 90
@@ -478,6 +479,8 @@ def sweep(now=None):
                 if os.path.getmtime(p) < cut and not (pat.startswith("current-session") and tab_in_use(p)): os.remove(p); gone.append(os.path.basename(p))
             except OSError: pass
     _rewrite(REWRITES, lambda lines: lines[-REWRITES_KEEP:])
+    import drafts
+    _rewrite(DRAFTS, lambda lines: lines[-drafts.KEEP:])
     _rewrite(OUTCOMES, _recent((time.time() if now is None else now) - OUTCOME_DAYS * 86400))
     import library                                    # here, not at the top: library imports this module
     library.promote_due(now)
@@ -694,14 +697,19 @@ def _save_discovery(key, advice, items):
     """Research results for the prompt with this key (maybe another job's: the research queue runs the newest request)."""
     _save(key, {"key": key, "status": "done", "advice": advice, "text": "AFTER: " + advice.get("after", ""), "discovery": items})
 
+def thread_context(rows, session, end=None):
+    """The five prompts of this conversation before rows[end] (or the newest): what "this" and "it" refer to. Redacted; opted-out projects
+    never included."""
+    end = len(rows) if end is None else end
+    return [redact(r[2]) for r in rows[max(0, end - 40):end] if r[3] == session and scorable(r[2]) and not r[2].startswith("/coach") and not llm_off(r[1])][-5:]
+
 def bg_rewrite(path, key):
     """Claude's analysis of the prompt with this key (advice and enhanced prompt, then web research when it starts a new task), appended to rewrites.jsonl."""
     rows = load_full(path)
     i = next((n for n, r in enumerate(rows) if prompt_key(r) == key), None)
     if i is None or llm_off(rows[i][1]): return
     fails = [n for n, fn in RULES if not fn(rows[i][2], rows[i][0] - rows[i - 1][0] if i else None)]
-    # the five earlier prompts of the same conversation: what "this" and "it" refer to (redacted; opted-out projects never included)
-    context = [redact(r[2]) for r in rows[max(0, i - 40):i] if r[3] == rows[i][3] and scorable(r[2]) and not r[2].startswith("/coach") and not llm_off(r[1])][-5:]
+    context = thread_context(rows, rows[i][3], i)
     import advisor
     try:
         adv = advisor.advise(redact(rows[i][2]), fails, timeout=90, context=context)
