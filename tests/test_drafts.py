@@ -27,9 +27,10 @@ class Drafts(unittest.TestCase):
         (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.DRAFTS, coach.OFF) = self.saved
         self.tmp.cleanup()
 
-    def rewrite(self, draft, project="/w", mode="ok", answer=ANSWER, cwd=None):
+    def rewrite(self, draft, project="/w", mode="ok", answer=ANSWER, cwd=None, codepage=None):
         """pane.py --rewrite, the draft on stdin as the pane module sends it."""
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        if codepage: env["PYTHONIOENCODING"] = codepage          # a Windows console's code page, on every platform
         env.update(CLAUDE_CONFIG_DIR=self.cfg, COACHLINE_CLAUDE=f'"{PY}" "{FAKE}"', FAKE_LOG=self.log, FAKE_JSON=answer, FAKE_MODE=mode)
         where = ["--project", project] if project else []
         r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "pane.py"), "--rewrite", "--session", "s1", *where],
@@ -53,7 +54,7 @@ class Drafts(unittest.TestCase):
 
     def test_rewrite_keeps_unicode_and_newlines(self):
         draft = "請求モジュールの税計算を地域ごとに見直して\nsecond line here please"
-        r = self.rewrite(draft)
+        r = self.rewrite(draft, codepage="cp1252")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(draft, self.sent())
         self.assertEqual(json.loads(r.stdout)["after"], AFTER)
