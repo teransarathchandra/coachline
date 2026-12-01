@@ -57,7 +57,7 @@ class Tick(unittest.TestCase):
         self.assertIsNotNone(vague["hint"]); self.assertEqual(len(vague["meter"]), 5); self.assertEqual(vague["words"], 4)
         self.assertIsNone(self.score(SOLID)["hint"])
         self.assertEqual(self.score("x")["words"], 1)
-        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None})
+        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"})
         self.assertEqual(self.score("請求モジュールの税計算を地域ごとに見直して、拡張しにくいので読みやすく直してください")["words"], 1)   # UTF-8 in, whatever the code page
 
     def test_score_keeps_the_draft_off_disk(self):
@@ -71,8 +71,35 @@ class Tick(unittest.TestCase):
         coach.set_setting("hold", True)
         self.assertIs(self.score("fix it now please")["hold"], True)
 
+    def test_score_carries_the_hold_mode(self):
+        self.assertEqual(self.score("fix it now please")["mode"], "off")
+        coach.set_setting("hold", True)
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "vague"); self.assertIs(d["hold"], True)
+        coach.set_setting("hold", "rewrite")
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "rewrite"); self.assertIs(d["hold"], False)
+        coach.set_setting("hints", False)
+        self.assertEqual(self.score("fix it now please")["mode"], "rewrite")             # known even with the hint off
+
+    def test_rewrite_falls_back_to_vague_without_claude(self):
+        coach.set_setting("hold", "rewrite"); coach.set_setting("panel_ai", False)
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "vague"); self.assertIs(d["hold"], True)
+        coach.set_setting("panel_ai", True)
+        saved = coach.OFF; coach.OFF = os.path.join(coach.STATE, "llm-off.txt")
+        try:
+            with open(coach.OFF, "w") as f: f.write("secret\n")
+            self.assertEqual(pane.score("fix it now please", "/w/secret")["mode"], "vague")
+            self.assertEqual(pane.score("fix it now please", "/w/open")["mode"], "rewrite")
+        finally:
+            coach.OFF = saved
+
+    def test_the_pane_state_carries_the_hold_mode(self):
+        history(self.cfg, [("s1", "p", SOLID)])
+        self.assertEqual(self.tick()["hold"], "off")
+        coach.set_setting("hold", "rewrite")
+        self.assertEqual(self.tick()["hold"], "rewrite")
+
     def test_score_is_quiet_for_commands_and_with_hints_off(self):
-        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None}
+        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"}
         for draft in ("!git status --short now", "# always use pnpm here", "/model sonnet please now"):
             self.assertEqual(self.score(draft), nothing, draft)
         coach.set_setting("hints", False)

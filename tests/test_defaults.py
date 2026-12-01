@@ -105,6 +105,16 @@ class SetupSwitches(unittest.TestCase):
             self.assertIs(self.conf(cfg)["hold"], False)
             self.assertIn("--hold", run(cfg, "setup.py").stdout)
 
+    def test_hold_rewrite(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            r = run(cfg, "setup.py", "--hold", "rewrite")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.conf(cfg)["hold"], "rewrite")
+            self.assertTrue(r.stdout.startswith("Hold REWRITE:"), r.stdout)
+            self.assertIn("rewrite", run(cfg, "setup.py").stdout)
+            bad = run(cfg, "setup.py", "--hold", "maybe")
+            self.assertNotEqual(bad.returncode, 0); self.assertIn("usage: setup.py --hold on|off|rewrite", bad.stderr)
+
     def test_hints_switch_and_the_pane_state_carries_it(self):
         with tempfile.TemporaryDirectory() as cfg:
             def pane_hints():

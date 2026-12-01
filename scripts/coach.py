@@ -609,9 +609,15 @@ def level():
     except OSError: pass
     return "beginner"
 
+def hold_mode():
+    """What Enter does first (the Claude Code pane): 'off' sends; 'vague' holds a clearly vague prompt with what it lacks; 'rewrite'
+    holds every prompt and puts Claude's better version in the box. A second Enter sends. Off unless you switch it on."""
+    v = setting("hold", False)
+    return "rewrite" if v == "rewrite" else "vague" if v is True or v == "vague" else "off"
+
 def hold_on():
-    """Hold a clearly vague prompt at Enter (the Claude Code pane; a second Enter sends it). Off unless you switch it on."""
-    return bool(setting("hold", False))
+    """Hold a clearly vague prompt at Enter (the Claude Code pane; a second Enter sends it)."""
+    return hold_mode() == "vague"
 
 def hints_on():
     """The hint under the prompt box as you type (the Claude Code pane): on unless switched off. Local; nothing is sent."""

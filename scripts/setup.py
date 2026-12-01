@@ -8,7 +8,8 @@
   python setup.py --model fast|research haiku|sonnet|opus   the model of each pass (defaults: fast haiku, research sonnet)
   python setup.py --hints on|off       the hint under the prompt box as you type: its meter and what it lacks (on by default; local)
   python setup.py --level beginner|pro|auto   hint wording: beginners also get why (auto: beginner until 50 prompts in your history)
-  python setup.py --hold on|off        hold a clearly vague prompt at Enter; a second Enter within 30 s sends it (off by default)
+  python setup.py --hold on|off|rewrite   on: hold a clearly vague prompt at Enter (a second Enter within 30 s sends it); rewrite:
+                                       hold every prompt and put Claude's better version in the box (off by default)
   python setup.py --motion on|off      the panel's animations (on by default; off by itself with NO_COLOR, over SSH, in a slow terminal)
   python setup.py --uninstall           remove the old coachline statusline entry from settings.json
   python setup.py --refresh             silent: used by the SessionStart hook (refreshes the launcher, records which session started, migrates the old statusline)
@@ -113,7 +114,14 @@ def main(argv):
                                  "auto": f"hints say why until your history holds {coach.BEGINNER_PROMPTS} prompts"}[v] + ".")
         return
     if "--hold" in argv:
-        on = onoff(argv, "--hold")
+        k = argv.index("--hold"); v = argv[k + 1] if k + 1 < len(argv) else ""
+        if v not in ("on", "off", "rewrite"): sys.exit("usage: setup.py --hold on|off|rewrite")
+        if v == "rewrite":
+            coach.set_setting("hold", "rewrite")
+            print("Hold REWRITE: every prompt stops at Enter and goes to Claude for a better version, which lands in your prompt box. "
+                  "Press Enter again to send what the box holds. Turn off: setup.py --hold off")
+            return
+        on = v == "on"
         coach.set_setting("hold", on)
         print("Hold ON: a clearly vague prompt stops at Enter with what it lacks, and goes back in the box. Press Enter again within 30 s "
               "to send it as is. Turn off: setup.py --hold off" if on else "Hold OFF: Enter always sends.")
@@ -142,7 +150,7 @@ def main(argv):
     print(f"  auto-open a split pane (--auto-open):  {'ON' if coach.auto_open_on() else 'off'}")
     print(f"  web research per new task (--research):  {'ON' if coach.research_on() else 'off'}")
     print(f"  hint wording (--level):  {coach.level()}" + ("" if coach.setting("level") in ("beginner", "pro") else " (auto)"))
-    print(f"  hold a vague prompt at Enter (--hold):  {'ON' if coach.hold_on() else 'off'}")
+    print(f"  hold a prompt at Enter (--hold):  {dict(off='off', vague='ON', rewrite='rewrite')[coach.hold_mode()]}")
     print(f"  hints under the prompt box (--hints):  {'ON' if coach.hints_on() else 'off'}")
     print(f"  motion (--motion):  {'ON' if coach.motion_on() else 'off'}")
     print(f"  fast model:  {coach.model_for('fast')}   research model:  {coach.model_for('research')}   (--model fast|research <name>)")

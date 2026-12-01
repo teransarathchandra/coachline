@@ -98,18 +98,26 @@ def tick(session, width=80, io=None, now=None, project=None):
         entries.append({"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words,
                         "text": e["text"], "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, i, e, iw, acts=True)]})
     skill = next((x["slug"] for x in st["insights"] if x.get("slug")), None)
-    return {"ai": st["ai"], "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries,
+    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
+
+
+def hold_for(project=None):
+    """The hold mode in effect here: 'rewrite' needs Claude, so without panel AI or in an opted-out project it holds vague prompts only."""
+    m = coach.hold_mode()
+    if m == "rewrite" and (not coach.ai_on() or coach.llm_off(project or "")): return "vague"
+    return m
 
 
 def score(draft, project=None):
     """The hint under the prompt box for a draft being typed, and a saved prompt like it: local only, no lock, no state."""
     words = len(coach.body(draft).split())
     command = draft.lstrip()[:1] in ("!", "#") or coach.BUILTIN.match(draft.strip())   # a shell line, a memory note, a setting
-    if not words or command or not coach.hints_on(): return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None}
+    mode = hold_for(project)
+    if not words or command or not coach.hints_on(): return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": mode}
     return {"meter": watch.meter(draft), "hint": coach.hint_for(draft, beginner=coach.level() == "beginner"), "words": words,
-            "hold": coach.hold_on(), "match": library.match(draft, project) if project else None}            # hold rides with the draft
+            "hold": mode == "vague", "match": library.match(draft, project) if project else None, "mode": mode}   # hold rides with the draft
 
 
 def main(argv):
