@@ -103,6 +103,10 @@ let poll: { cancel: () => void } | null = null
 // before the prompt is in its transcript, where pane.py reads it
 let want = 0
 let wantUntil = 0
+// a new session's one fresh handoff, offered as the empty box's Tab suggestion: once per session
+let suggested = false
+const HANDOFF_MS = 150000      // pane.py --handoff: Claude writes it (120 s cap) and the file is saved
+const HANDED = 'handoff saved and copied: a new session here offers it'
 
 // Windows often has neither python3 nor python, or has them as the Microsoft Store's stand-ins, which fail `--version`; the
 // launcher python.org installs there is `py -3`
@@ -176,6 +180,7 @@ async function refreshOnce($: EngineInterface): Promise<PaneState | null> {
   await update($, error, () => '')
   await update($, state, () => s)
   if (s.hold) mode = s.hold
+  if (s.handoffs?.suggest && !suggested) void offerTab($, s.handoffs.suggest).catch(ignore)
   // an analysis or this session's web research still to come: keep checking, since the turn may go on long after either lands
   const waiting = s.entries.length < want && (await $.clock.now()) < wantUntil
   const busy = s.entries.some(e => e.state === 'pending') || !!s.researching || waiting
@@ -185,6 +190,35 @@ async function refreshOnce($: EngineInterface): Promise<PaneState | null> {
     poll = null
   }
   return s
+}
+
+// The empty prompt box's dim suggestion, Tab to take: never over a draft, never twice in a session
+async function offerTab($: EngineInterface, text: string): Promise<void> {
+  if ((await $.prompt.read()).text.trim()) return
+  suggested = true
+  await $.prompt.suggest({ text })
+}
+
+// A next-session prompt of a thread (this one, or the last one in this folder): pane.py --handoff writes and saves it, then it is copied
+async function handOff($: EngineInterface, session: string, surface: string): Promise<void> {
+  await update($, msg, () => 'writing a handoff of the thread… (up to 2 minutes)')
+  const p = await folder($)
+  const r = await run($, ['--handoff', '--session', session, ...(p ? ['--project', p] : [])], undefined, HANDOFF_MS)
+  let text = ''
+  if (r.ok) {
+    try {
+      text = String((JSON.parse(r.out) as { text?: string }).text ?? '')
+    } catch {
+      // a bad answer: as a failure
+    }
+  }
+  if (!text) {
+    await update($, msg, () => (r.ok ? 'coachline: pane.py gave a bad answer · run /coach doctor' : r.err))
+    return
+  }
+  const c = await $.ui.copy({ text, surface: surface as never })
+  await update($, msg, () => (c.isCopied ? HANDED : 'handoff saved (not copied): a new session here offers it'))
+  await refresh($)
 }
 
 // Opens when the last answer says auto-open is on, or when there is no answer at all (no Python, pane.py failing): the pane then
@@ -335,7 +369,7 @@ export const register: Register = on => {
   // prompt: session.attach; at a reload they are already attached
   on('session.start', async ($, e, next) => {
     last = null; running = null; asked = false; held = { text: '', at: -Infinity }; back = null     // a new conversation (/clear, a resume)
-    passNext = false; rewriting = null; pinned = null
+    passNext = false; rewriting = null; pinned = null; suggested = false
     project = e.cwd
     const r = await next(e)
     if ((e.isInteractive && (await $.env.get('OS')) !== 'Windows_NT') || (await $.session.surfaces()).some(x => APPS.includes(x))) wake($)
@@ -477,9 +511,24 @@ export const register: Register = on => {
       s.notice && !s.entries.length ? <Text key="notice" dimColor>{s.notice}</Text> : null,
     ]
     if (!s.entries.length && !s.unsent) {
+      const ho = s.handoffs
+      // a new session: this folder's recent handoffs, each a card whose Use fills the box; a handoff of the last session to make
+      const cont = (ho?.continue ?? []).map(c => (
+        <Box key={`c${c.id}`} flexDirection="column" borderStyle="round" borderColor={app ? undefined : SECTION_COLOR.enh}
+          paddingX={app ? (ed ? 1 : undefined) : 1} gap={app ? sp('xs', 0.25) : 0}>
+          {app ? <Text size="footnote" weight="semibold" bold color={accentOf.enh}>{`Continue from ${c.date}: ${c.goal}`}</Text>
+            : <Text bold color={SECTION_COLOR.enh}>{`Continue from ${c.date}: ${c.goal}`}</Text>}
+          <Text dimColor>{c.text}</Text>
+          <Button key={`cont:${c.id}`} label="Use" onPress={async () => { const r = await fillBox($, c.text, e.surface); await update($, msg, () => r.note) }} />
+        </Box>
+      ))
+      const offered = ho?.offer
       return (
         <Box flexDirection="column" gap={app ? sp('sm', 0.5) : 0}>
           {header}
+          {cont}
+          {offered && <Button key="offer" label={`Make a handoff of your last session (${offered.date})`}
+            onPress={() => handOff($, offered.session, e.surface)} />}
           <Text dimColor>Send a prompt: coachline coaches it here.</Text>
           {footer}
         </Box>
@@ -676,6 +725,7 @@ export const register: Register = on => {
           variant={app ? 'primary' : undefined} onPress={analyse} />}
         {s.research && !!cur.after && cur.state !== 'off' && !isLibrary && !unsent && <Button key="research" label="Look again on the web" onPress={research} />}
         <Button key="library" label={isLibrary ? 'Back to the prompt' : `Library (${saved.length})`} onPress={() => update($, showLibrary, v => !v)} />
+        {s.entries.length > 0 && s.session && <Button key="handoff" label="Hand off" onPress={() => handOff($, s.session as string, e.surface)} />}
         {s.patterns.length > 0 && (
           <Box flexDirection="column" gap={app ? sp('xs', 0.25) : 0}>
             <Button key="patterns" label={pats ? 'Hide patterns' : `${s.patterns.length} pattern${s.patterns.length === 1 ? '' : 's'} from your past chats`}

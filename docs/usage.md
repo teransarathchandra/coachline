@@ -23,6 +23,8 @@ With `/coach hold rewrite`, every prompt stops at Enter instead: your text goes 
 
 A prompt of 12 words or more is saved to your **Library** when its turn ends normally and your next two prompts don't correct it (or a day passes without a correction). Your edit is what's saved, so a prompt sent through **Use** with its `[ASK]` gaps filled is saved filled. When you type something close to a saved prompt, the hint under the box adds `↻ similar prompt worked before`. **Library** in the Claude Code pane lists this project's saved prompts with **Use** and **Forget**. Prompts saved in another project are offered too when it shares a framework with this one, unless that project is in `llm-off.txt`.
 
+**Hand off** in the Claude Code pane (or `/coach handoff`) writes a next-session prompt of this thread: the goal, the decisions and why, what is still open, the files touched, and the next step, in about 250 words. Claude writes it (your subscription, the thread redacted, the `research` model); in a project in `llm-off.txt` it is a local skeleton of your prompts and the files, and nothing is sent. It is saved and copied. A new session in the same folder then shows **Continue from <date>: <goal>** cards for that folder's handoffs from the last 3 days (up to 3), and **Use** puts one in the prompt box. When there is exactly one, under a day old, it is also the dim suggestion in the empty prompt box: Tab takes it. When your last session in a folder had 5 or more prompts and no handoff, a new session there offers **Make a handoff of your last session**. A resumed session shows none of this. Handoffs are kept 30 days in `~/.claude/coach/handoffs.jsonl`.
+
 Below the card: one line of patterns from your past chats (`i` opens it) and the list of prompts in this thread.
 
 ## Keys
@@ -72,6 +74,7 @@ With the mouse on, the wheel scrolls and a click selects a prompt or presses a b
 | `/coach setup` | Show the current settings |
 | `/coach hold on\|off` | Hold a clearly vague prompt at Enter; press Enter again within 30 s to send it as is (off by default) |
 | `/coach hold rewrite` | Hold every prompt at Enter and put Claude's better version in the box; the next Enter sends what the box holds |
+| `/coach handoff` | Write a next-session prompt of this folder's newest session, save it for the next session here, and copy it |
 | `/coach level beginner\|pro\|auto` | Hint wording: beginners also get why (auto: beginner until 50 prompts in your history) |
 | `/coach forget library` | Delete your saved prompts (asks first) |
 | `/coach forget outcomes` | Delete the local record of interrupted and corrected prompts |

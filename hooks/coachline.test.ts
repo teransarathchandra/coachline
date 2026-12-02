@@ -1275,3 +1275,112 @@ test('the Library view has no Analyse button', async ($, on) => {
   expect(await ui.find({ type: 'Button', key: 'analyse' })).toBeUndefined()
   await ui.unmount()
 })
+
+// 0.19 Handoff + Continue: a new session's cards from this folder's handoffs, the Tab suggestion, the offer, and Hand off
+const HANDOFF_A = { id: 'h1', date: '2 Dec', goal: 'fix the login redirect', text: 'Goal: fix the login redirect\nNext step: run pytest' }
+const HANDOFF_B = { id: 'h2', date: '1 Dec', goal: 'add the csv export', text: 'Goal: add the csv export\nNext step: [ASK: which columns]' }
+const FRESH = (over = {}) => STATE({ entries: [], handoffs: { continue: [HANDOFF_A, HANDOFF_B], suggest: null, offer: null, ...over } })
+const MADE = JSON.stringify({ id: 'h9', ts: 1, session: 'a', folder: '/w', project: null, goal: 'g', text: 'Goal: g\nNext step: x', local: false })
+
+function handoffWorld(on: On, state: string, made: { out: string; exit?: number } = { out: MADE }, box = '') {
+  base(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('prompt.read', () => ({ value: { text: box, cursor: 0 } }))
+  const ran: string[][] = []
+  const fills: string[] = []
+  const copies: string[] = []
+  const suggested: string[] = []
+  on('prompt.fill', ($, e) => (fills.push(e.text), { isFilled: true }))
+  on('ui.copy', ($, e) => (copies.push(e.text), { value: { isCopied: true } }))
+  on('prompt.suggest', ($, e) => (suggested.push(e.text), { isShown: true }))
+  on('process.run', ($, e) => {
+    ran.push([...e.argv])
+    if (e.argv.includes('--version')) return RESULT('Python 3.13.0')
+    return e.argv.includes('--handoff') ? RESULT(made.out, made.exit ?? 0) : RESULT(state)
+  })
+  return { ran, fills, copies, suggested }
+}
+
+test('a fresh session shows Continue cards from this folder\'s handoffs, and Use fills the box', async ($, on) => {
+  const w = handoffWorld(on, FRESH())
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  expect(await ui.find({ type: 'Text', text: /Continue from 2 Dec: fix the login redirect/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Continue from 1 Dec: add the csv export/ })).toBeDefined()
+  await ui.press({ key: 'cont:h1' })
+  await settle()
+  expect(w.fills).toEqual([HANDOFF_A.text])
+  await ui.unmount()
+})
+
+test('one fresh handoff is offered as the Tab suggestion, once', async ($, on) => {
+  const w = handoffWorld(on, FRESH({ continue: [HANDOFF_A], suggest: HANDOFF_A.text }))
+  await $.session.start(START)
+  await settle()
+  await $.prompt.submit({ text: '/model', wait: false, origin: { kind: 'composer' } })   // any later refresh
+  await settle()
+  expect(w.suggested).toEqual([HANDOFF_A.text])
+})
+
+test('no Tab suggestion over a draft in the box', async ($, on) => {
+  const w = handoffWorld(on, FRESH({ continue: [HANDOFF_A], suggest: HANDOFF_A.text }), { out: MADE }, 'something I am typing')
+  await $.session.start(START)
+  await settle()
+  expect(w.suggested).toEqual([])
+})
+
+test('the offer makes a handoff of the last session and copies it', async ($, on) => {
+  const w = handoffWorld(on, FRESH({ continue: [], offer: { session: 'a', date: '1 Dec', prompts: 7 } }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  const offer = (await ui.findAll({ type: 'Button' })).find(b => b.key === 'offer')
+  expect(offer?.props.label).toBe('Make a handoff of your last session (1 Dec)')
+  await ui.press({ key: 'offer' })
+  await settle()
+  expect(w.ran.find(a => a.includes('--handoff'))?.slice(-5)).toEqual(['--handoff', '--session', 'a', '--project', '/w'])
+  expect(w.copies).toEqual(['Goal: g\nNext step: x'])
+  expect(await ui.find({ type: 'Text', text: /handoff saved and copied: a new session here offers it/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Hand off in a thread makes this session\'s handoff', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  await ui.press({ key: 'handoff' })
+  await settle()
+  expect(w.ran.find(a => a.includes('--handoff'))?.slice(-5)).toEqual(['--handoff', '--session', 's1', '--project', '/w'])
+  expect(w.copies).toEqual(['Goal: g\nNext step: x'])
+  await ui.unmount()
+})
+
+test('a failed handoff says why', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }), { out: '', exit: 1 })
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  await ui.press({ key: 'handoff' })
+  await settle()
+  expect(w.copies).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /coachline: boom/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('every surface shows the Continue cards with the same words and buttons', async ($, on) => {
+  handoffWorld(on, FRESH({ offer: { session: 'a', date: '1 Dec', prompts: 7 } }))
+  await $.session.start(START)
+  await settle()
+  const seen: Record<string, string[]> = {}
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ plugin: 'coachline', surface, component: 'Pane', requestId: 'coachline', props: {} as never })
+    seen[surface] = [...(await shown(ui)), ...(await ui.findAll({ type: 'Button' })).map(b => `key ${b.key}`)]
+    await ui.unmount()
+  }
+  expect(seen.terminal).toContain('[Use]')
+  expect(seen.desktop).toEqual(seen.terminal)
+  expect(seen.vscode).toEqual(seen.terminal)
+})
