@@ -113,10 +113,11 @@ def tick(session, width=80, io=None, now=None, project=None):
 
 
 def hold_for(project=None):
-    """The hold mode in effect here: 'rewrite' needs Claude, so without panel AI or in an opted-out project it holds vague prompts only."""
+    """The hold mode in effect here. 'rewrite' is its own opt-in to Claude on each prompt, whatever panel AI (the automatic analysis) is
+    set to; only a project in llm-off.txt, which never reaches Claude, holds vague prompts instead."""
     m = coach.hold_mode()
     # no project named: the folder this runs in, which is the session's (the pane module runs pane.py there)
-    if m == "rewrite" and (not coach.ai_on() or coach.llm_off(project or os.getcwd())): return "vague"
+    if m == "rewrite" and coach.llm_off(project or os.getcwd()): return "vague"
     return m
 
 
