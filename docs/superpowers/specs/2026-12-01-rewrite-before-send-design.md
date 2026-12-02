@@ -46,7 +46,7 @@ Mine (correct any of these):
   Claude for a rewrite, and waits for a yes.
 - **Let through (never held):** slash commands, `!` and `#` lines, prompts with attachments, prompts not from you (plugins,
   schedules, peers), prompts under 3 words ("yes", "go on"), prompts sent while Claude is working (a steer must not wait), and the
-  first Enter after a hold (below). Also let through when panel AI is off (`coach.llm_off`): there is no Claude to rewrite with,
+  first Enter after a hold (below). Also let through in a project in `llm-off.txt` (`coach.llm_off`), which never reaches Claude,
   so the mode falls back to vague-only hold.
 - **Second Enter:** after a hold, the next Enter sends whatever is in the box, with no time limit. No second rewrite, even if
   you edited the enhanced prompt.

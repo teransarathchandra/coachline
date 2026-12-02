@@ -62,13 +62,16 @@ class Drafts(unittest.TestCase):
     def test_rewrite_never_reaches_claude_when_off(self):
         coach.set_setting("hold", False)
         self.assertEqual(self.rewrite(DRAFT).returncode, 1)
+        coach.set_setting("hold", "rewrite")
+        with open(coach.OFF, "w") as f: f.write("secret\n")
+        r = self.rewrite(DRAFT, project="/w/secret")
+        self.assertEqual(r.returncode, 1); self.assertIn("rewrite is off here", r.stderr)
+        self.assertEqual(self.sent(), "")
+
+    def test_rewrite_works_with_the_automatic_analysis_off(self):
         coach.set_setting("hold", "rewrite"); coach.set_setting("panel_ai", False)
         r = self.rewrite(DRAFT)
-        self.assertEqual(r.returncode, 1); self.assertIn("rewrite is off here", r.stderr)
-        coach.set_setting("panel_ai", True)
-        with open(coach.OFF, "w") as f: f.write("secret\n")
-        self.assertEqual(self.rewrite(DRAFT, project="/w/secret").returncode, 1)
-        self.assertEqual(self.sent(), "")
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(json.loads(r.stdout)["after"], AFTER)
 
     def test_rewrite_without_a_project_checks_the_folder_it_runs_in(self):
         with open(coach.OFF, "w") as f: f.write("secret\n")

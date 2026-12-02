@@ -81,10 +81,10 @@ class Tick(unittest.TestCase):
         coach.set_setting("hints", False)
         self.assertEqual(self.score("fix it now please")["mode"], "rewrite")             # known even with the hint off
 
-    def test_rewrite_falls_back_to_vague_without_claude(self):
+    def test_rewrite_is_its_own_opt_in_and_only_a_private_project_falls_back(self):
+        # panel AI off stops the automatic analysis only: hold rewrite is you asking for Claude on each prompt
         coach.set_setting("hold", "rewrite"); coach.set_setting("panel_ai", False)
-        d = self.score("fix it now please"); self.assertEqual(d["mode"], "vague"); self.assertIs(d["hold"], True)
-        coach.set_setting("panel_ai", True)
+        d = self.score("fix it now please"); self.assertEqual(d["mode"], "rewrite"); self.assertIs(d["hold"], False)
         saved = coach.OFF; coach.OFF = os.path.join(coach.STATE, "llm-off.txt")
         try:
             with open(coach.OFF, "w") as f: f.write("secret\n")
