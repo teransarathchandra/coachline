@@ -81,13 +81,20 @@ def _skeleton(t):
             "Next step: [ASK: what is next]")
 
 
+def _private(folder, files):
+    """Whether any of it is in llm-off.txt: the folder it started in, or any file it edited (as written and resolved) or its project."""
+    where = [folder]
+    for f in files: where += [f, os.path.realpath(f), stackinfo.root_of([f]) or ""]
+    return any(w and coach.llm_off(w) for w in where)
+
+
 def make(session, folder, now=None):
     """Write, save and return a handoff of this session. Raises RuntimeError (nothing saved) when there is nothing to hand off,
     Claude fails, or its answer has no Goal line."""
     t = thread(session)
     if not t["prompts"]: raise RuntimeError("nothing to hand off in this session yet")
     project = stackinfo.root_of(t["files"])
-    local = coach.llm_off(folder) or bool(project and coach.llm_off(project))   # private where it started or where it worked
+    local = _private(folder, t["files"])
     if local: text = _skeleton(t)
     else:
         text = coach.clean(coach.ask_claude(_ask_text(t), model=coach.model_for("research"), timeout=120), keep_newlines=True).strip()
@@ -128,7 +135,11 @@ def day(ts):
 def recent(folder, now=None):
     """This folder's handoffs from the last RECENT_DAYS, newest first, at most RECENT_MAX."""
     cut = (time.time() if now is None else now) - RECENT_DAYS * 86400
-    return [r for r in reversed(records()) if r.get("folder") == folder and r["ts"] >= cut][:RECENT_MAX]
+    out, seen = [], set()
+    for r in reversed(records()):                     # a session handed off twice: its newest handoff only
+        if r.get("folder") != folder or r["ts"] < cut or r.get("session") in seen: continue
+        seen.add(r.get("session")); out.append(r)
+    return out[:RECENT_MAX]
 
 
 def suggestion(folder, now=None):

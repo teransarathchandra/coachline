@@ -1282,11 +1282,11 @@ const HANDOFF_B = { id: 'h2', date: '1 Dec', goal: 'add the csv export', text: '
 const FRESH = (over = {}) => STATE({ entries: [], handoffs: { continue: [HANDOFF_A, HANDOFF_B], suggest: null, offer: null, ...over } })
 const MADE = JSON.stringify({ id: 'h9', ts: 1, session: 'a', folder: '/w', project: null, goal: 'g', text: 'Goal: g\nNext step: x', local: false })
 
-function handoffWorld(on: On, state: string, made: { out: string; exit?: number } = { out: MADE }, box = '') {
+function handoffWorld(on: On, state: string, made: { out: string; exit?: number; gate?: Promise<unknown> } = { out: MADE }, box: string | { text: string } = '') {
   base(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
-  on('prompt.read', () => ({ value: { text: box, cursor: 0 } }))
+  on('prompt.read', () => ({ value: { text: typeof box === 'string' ? box : box.text, cursor: 0 } }))
   const ran: string[][] = []
   const fills: string[] = []
   const copies: string[] = []
@@ -1294,9 +1294,10 @@ function handoffWorld(on: On, state: string, made: { out: string; exit?: number 
   on('prompt.fill', ($, e) => (fills.push(e.text), { isFilled: true }))
   on('ui.copy', ($, e) => (copies.push(e.text), { value: { isCopied: true } }))
   on('prompt.suggest', ($, e) => (suggested.push(e.text), { isShown: true }))
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     ran.push([...e.argv])
     if (e.argv.includes('--version')) return RESULT('Python 3.13.0')
+    if (e.argv.includes('--handoff') && made.gate) await made.gate
     return e.argv.includes('--handoff') ? RESULT(made.out, made.exit ?? 0) : RESULT(state)
   })
   return { ran, fills, copies, suggested }
@@ -1383,4 +1384,32 @@ test('every surface shows the Continue cards with the same words and buttons', a
   expect(seen.terminal).toContain('[Use]')
   expect(seen.desktop).toEqual(seen.terminal)
   expect(seen.vscode).toEqual(seen.terminal)
+})
+
+test('no Tab suggestion once a prompt was sent in the session', async ($, on) => {
+  const box = { text: 'typing my first prompt' }
+  const w = handoffWorld(on, FRESH({ continue: [HANDOFF_A], suggest: HANDOFF_A.text }), { out: MADE }, box)
+  await $.session.start(START)      // the box held a draft: nothing offered yet
+  await settle()
+  box.text = ''                     // Enter sent it and emptied the box
+  await $.prompt.submit({ text: 'typing my first prompt', wait: false, origin: { kind: 'composer' } })
+  await settle()
+  expect(w.suggested).toEqual([])
+})
+
+test('a second Hand off while one is writing starts no second handoff', async ($, on) => {
+  let release: (v?: unknown) => void = () => undefined
+  const gate = new Promise(r => (release = r))
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }), { out: MADE, gate })
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  const first = ui.press({ key: 'handoff' })
+  await settle()
+  await ui.press({ key: 'handoff' }).catch(() => undefined)
+  release()
+  await first
+  await settle()
+  expect(w.ran.filter(a => a.includes('--handoff')).length).toBe(1)
+  await ui.unmount()
 })

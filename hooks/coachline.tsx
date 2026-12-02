@@ -105,6 +105,7 @@ let want = 0
 let wantUntil = 0
 // a new session's one fresh handoff, offered as the empty box's Tab suggestion: once per session
 let suggested = false
+let handing = false            // a handoff is being written: a second press starts none
 const HANDOFF_MS = 150000      // pane.py --handoff: Claude writes it (120 s cap) and the file is saved
 const HANDED = 'handoff saved and copied: a new session here offers it'
 
@@ -194,13 +195,23 @@ async function refreshOnce($: EngineInterface): Promise<PaneState | null> {
 
 // The empty prompt box's dim suggestion, Tab to take: never over a draft, never twice in a session
 async function offerTab($: EngineInterface, text: string): Promise<void> {
-  if ((await $.prompt.read()).text.trim()) return
+  if (running || (await $.prompt.read()).text.trim()) return
   suggested = true
   await $.prompt.suggest({ text })
 }
 
 // A next-session prompt of a thread (this one, or the last one in this folder): pane.py --handoff writes and saves it, then it is copied
 async function handOff($: EngineInterface, session: string, surface: string): Promise<void> {
+  if (handing) return
+  handing = true
+  try {
+    await writeHandoff($, session, surface)
+  } finally {
+    handing = false
+  }
+}
+
+async function writeHandoff($: EngineInterface, session: string, surface: string): Promise<void> {
   await update($, msg, () => 'writing a handoff of the thread… (up to 2 minutes)')
   const p = await folder($)
   const r = await run($, ['--handoff', '--session', session, ...(p ? ['--project', p] : [])], undefined, HANDOFF_MS)
@@ -384,6 +395,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const human = !e.origin || HUMAN.includes(e.origin.kind)
+    if (human) suggested = true     // the session has a prompt now: it is no longer new
     // hold rewrite (opt-in): every prompt of yours that is a task, not a reply, a command or a steer while Claude works; and only
     // when the text can go back in the box, so nothing is lost. The next Enter goes through
     if (passNext && human) {

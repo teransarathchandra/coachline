@@ -95,6 +95,17 @@ class Handoff(unittest.TestCase):
         self.assertIn("Files touched:", rec["text"]); self.assertIn("[ASK: what is next]", rec["text"])
         self.assertEqual(self.sent(), "")
 
+    def test_a_private_project_edited_in_the_thread_never_reaches_claude(self):
+        import handoff
+        secret, pub = os.path.join(self.cfg, "secret"), os.path.join(self.cfg, "pub")
+        for d in (secret, pub): os.makedirs(d); open(os.path.join(d, "package.json"), "w").close()
+        with open(coach.OFF, "w") as f: f.write("secret\n")
+        edits = [os.path.join(secret, "billing.py")] + [os.path.join(pub, f"f{i}.ts") for i in range(3)]
+        self.transcript("s1", [("change the acme billing rounding and the public site", "ok", edits)])
+        rec = handoff.make("s1", "/w")
+        self.assertIs(rec["local"], True)
+        self.assertEqual(self.sent(), "")
+
     def test_handoff_redacts_secrets(self):
         import handoff
         self.transcript("s1", [(f"deploy with {SECRET} to staging now", "ok", [])])
@@ -189,6 +200,15 @@ class Continue(unittest.TestCase):
         self.assertEqual([r["session"] for r in handoff.recent("/w", self.now)], ["a", "b"])
         self.save(("/w", 100, "e"), ("/w", 200, "f"))
         self.assertEqual([r["session"] for r in handoff.recent("/w", self.now)], ["e", "f", "a"])
+
+    def test_a_session_handed_off_twice_is_one_handoff(self):
+        import handoff
+        self.save(("/w", 600, "a"))
+        with open(coach.HANDOFFS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "again", "ts": self.now - 60, "session": "a", "folder": "/w", "project": None,
+                                "goal": "goal again", "text": "Goal: goal again", "local": False}) + "\n")
+        self.assertEqual([r["id"] for r in handoff.recent("/w", self.now)], ["again"])
+        self.assertEqual(handoff.suggestion("/w", self.now), "Goal: goal again")
 
     def test_tab_suggestion_only_for_one_fresh_handoff(self):
         import handoff
