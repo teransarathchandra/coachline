@@ -3,7 +3,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-import coach, stackinfo  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import coach, pane, stackinfo  # noqa: E402
 
 FAKE = os.path.join(ROOT, "tests", "fake_claude.py").replace("\\", "/")
 PY = sys.executable.replace("\\", "/")
@@ -155,6 +156,70 @@ class Handoff(unittest.TestCase):
         scratch = os.path.join(self.cfg, "scratch", "p"); os.makedirs(scratch); open(os.path.join(scratch, "Makefile"), "w").close()
         self.assertIsNone(stackinfo.root_of([os.path.join(scratch, "f.txt")]))
         self.assertIsNone(stackinfo.root_of([]))
+
+
+class Continue(unittest.TestCase):
+    """What a new session shows: this folder's recent handoffs, the Tab suggestion, the offer for the last session."""
+    def setUp(self):
+        import test_pane
+        self.base = test_pane.Tick("test_the_claude_code_pane_shows_the_meter"); self.base.setUp()
+        self.cfg = self.base.cfg
+        self.saved = coach.HANDOFFS; coach.HANDOFFS = os.path.join(coach.STATE, "handoffs.jsonl")
+        self.now = time.time()
+
+    def tearDown(self):
+        coach.HANDOFFS = self.saved; self.base.tearDown()
+
+    def save(self, *recs):
+        with open(coach.HANDOFFS, "a", encoding="utf-8") as f:
+            for i, (folder, age, session) in enumerate(recs):
+                f.write(json.dumps({"id": f"h{i}", "ts": self.now - age, "session": session, "folder": folder, "project": None,
+                                    "goal": f"goal {i}", "text": f"Goal: goal {i}", "local": False}) + "\n")
+
+    def rows(self, *spec):
+        """spec: (session, folder, n prompts, age in seconds of its last prompt) -> load_full rows, oldest first"""
+        out = []
+        for sess, folder, n, age in spec:
+            out += [(self.now - age - (n - 1 - k) * 60, folder, f"prompt {k} of {sess} in the folder", sess) for k in range(n)]
+        return sorted(out)
+
+    def test_continue_lists_this_folders_recent_handoffs(self):
+        import handoff
+        self.save(("/w", 3600, "a"), ("/w", 2 * 86400, "b"), ("/w", 4 * 86400, "c"), ("/x", 60, "d"))
+        self.assertEqual([r["session"] for r in handoff.recent("/w", self.now)], ["a", "b"])
+        self.save(("/w", 100, "e"), ("/w", 200, "f"))
+        self.assertEqual([r["session"] for r in handoff.recent("/w", self.now)], ["e", "f", "a"])
+
+    def test_tab_suggestion_only_for_one_fresh_handoff(self):
+        import handoff
+        self.save(("/w", 2 * 3600, "a"))
+        self.assertEqual(handoff.suggestion("/w", self.now), "Goal: goal 0")
+        self.assertIsNone(handoff.suggestion("/x", self.now))
+        open(coach.HANDOFFS, "w").close(); self.save(("/w", 30 * 3600, "a"))
+        self.assertIsNone(handoff.suggestion("/w", self.now))
+        open(coach.HANDOFFS, "w").close(); self.save(("/w", 3600, "a"), ("/w", 7200, "b"))
+        self.assertIsNone(handoff.suggestion("/w", self.now))
+
+    def test_offer_is_the_last_session_without_a_handoff(self):
+        import handoff
+        rows = self.rows(("old", "/w", 9, 86400), ("a", "/w", 6, 3600), ("z", "/x", 9, 60))
+        off = handoff.offer("b", "/w", rows)
+        self.assertEqual((off["session"], off["prompts"]), ("a", 6)); self.assertRegex(off["date"], r"^\d{1,2} [A-Z][a-z]{2}$")
+        self.assertIsNone(handoff.offer("b", "/w", self.rows(("a", "/w", 4, 3600))))
+        self.assertIsNone(handoff.offer("a", "/w", self.rows(("a", "/w", 6, 3600))))
+        self.save(("/w", 60, "a"))
+        self.assertIsNone(handoff.offer("b", "/w", rows))
+
+    def test_resumed_session_gets_no_handoff_state(self):
+        self.save(("/w", 3600, "a"))
+        fresh = pane.tick("new-session", width=80, io=self.base.io, project="/w")["handoffs"]
+        self.assertEqual([c["goal"] for c in fresh["continue"]], ["goal 0"])
+        self.assertEqual(fresh["suggest"], "Goal: goal 0")
+        with open(coach.HIST, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"display": "fix the login redirect after sign in", "timestamp": int(self.now * 1000), "project": "/w",
+                                "sessionId": "resumed"}) + "\n")
+        self.assertIsNone(pane.tick("resumed", width=80, io=self.base.io, project="/w")["handoffs"])
+        self.assertIsNone(pane.tick("new-session", width=80, io=self.base.io)["handoffs"])
 
 
 if __name__ == "__main__":

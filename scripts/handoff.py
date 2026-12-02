@@ -113,3 +113,40 @@ def records():
     except OSError:
         pass
     return sorted(out, key=lambda r: r["ts"])
+
+
+RECENT_DAYS, RECENT_MAX = 3, 3     # Continue lists this folder's handoffs this new, at most this many
+SUGGEST_HOURS = 24                 # the Tab suggestion: only the one handoff, only this fresh
+OFFER_PROMPTS, OFFER_DAYS = 5, 7   # offer a handoff of the last session here when it had this many prompts, this recently
+
+
+def day(ts):
+    t = time.localtime(ts)
+    return f"{t.tm_mday} {time.strftime('%b', t)}"
+
+
+def recent(folder, now=None):
+    """This folder's handoffs from the last RECENT_DAYS, newest first, at most RECENT_MAX."""
+    cut = (time.time() if now is None else now) - RECENT_DAYS * 86400
+    return [r for r in reversed(records()) if r.get("folder") == folder and r["ts"] >= cut][:RECENT_MAX]
+
+
+def suggestion(folder, now=None):
+    """The text for the empty prompt box's Tab suggestion: only when exactly one recent handoff, under SUGGEST_HOURS old."""
+    now = time.time() if now is None else now
+    r = recent(folder, now)
+    return r[0]["text"] if len(r) == 1 and now - r[0]["ts"] < SUGGEST_HOURS * 3600 else None
+
+
+def offer(session, folder, rows, now=None):
+    """{"session", "date", "prompts"} of the last other session in this folder (by its last prompt) when it had OFFER_PROMPTS or more
+    prompts in the last OFFER_DAYS and no handoff, else None. rows: coach.load_full rows."""
+    now = time.time() if now is None else now
+    last, count = {}, {}
+    for ts, proj, text, sess in rows:
+        if proj != folder or not sess or sess == session or text.strip()[:1] in ("/", "!", "#"): continue
+        last[sess] = max(last.get(sess, 0), ts); count[sess] = count.get(sess, 0) + 1
+    if not last: return None
+    s = max(last, key=last.get)
+    if count[s] < OFFER_PROMPTS or now - last[s] > OFFER_DAYS * 86400 or any(r.get("session") == s for r in records()): return None
+    return {"session": s, "date": day(last[s]), "prompts": count[s]}

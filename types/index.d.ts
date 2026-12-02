@@ -27,6 +27,12 @@ export type PaneState = {
   // hold rewrite: Claude's better version of a prompt not sent yet, until a prompt is sent in this session
   unsent?: PaneEntry | null
   library?: { id: string; text: string; uses: number }[]
+  // a new session (no prompts yet): this folder's recent handoffs, the Tab suggestion, a handoff to offer for the last session here
+  handoffs?: {
+    continue: { id: string; date: string; goal: string; text: string }[]
+    suggest: string | null
+    offer: { session: string; date: string; prompts: number } | null
+  } | null
 }
 
 declare module 'claude-code' {

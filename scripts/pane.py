@@ -108,7 +108,12 @@ def tick(session, width=80, io=None, now=None, project=None):
         unsent = {"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words, "text": e["text"],
                   "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, len(st["entries"]) - 1, e, iw, acts=True)]}
     skill = next((x["slug"] for x in st["insights"] if x.get("slug")), None)
-    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent,
+    handoffs = None
+    if project and st["session"] and not st["entries"] and not sent:   # a new session: a resumed one has prompts
+        import handoff
+        handoffs = {"continue": [{"id": r["id"], "date": handoff.day(r["ts"]), "goal": r["goal"], "text": r["text"]} for r in handoff.recent(project)],
+                    "suggest": handoff.suggestion(project), "offer": handoff.offer(st["session"], project, coach.load_full(coach.HIST))}
+    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
 
