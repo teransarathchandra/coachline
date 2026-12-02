@@ -4,6 +4,7 @@
                                                    (--width 0: lines unwrapped, for a pane that wraps them itself)
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
   python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
+  python pane.py --handoff [--session ID] [--project DIR] [--copy]   a next-session prompt of this thread (JSON); --copy copies it
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
   python pane.py --mark dismissed|adopted ID       hide a web suggestion for good, or note that you use it (the pane's buttons)
   python pane.py --research KEY [--session ID]     search the web again for one analysed prompt (the pane's Look again button)
@@ -143,6 +144,9 @@ def main(argv):
                     "saved for the pane; refused unless hold rewrite is on here")
     ap.add_argument("--score", action="store_true", help="the draft on stdin -> its meter and hint as JSON (nothing is saved or sent)")
     ap.add_argument("--project", help="with --score, --rewrite or --json: the session's folder, for its saved prompts")
+    ap.add_argument("--handoff", action="store_true", help="write a next-session prompt of --session (default: this folder's newest "
+                    "session) and print it as JSON; --copy also puts it on the clipboard")
+    ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
     if a.library:
@@ -165,6 +169,15 @@ def main(argv):
                         library.followup(str(d.get("text", "")), prev=str(d.get("prev", "")), project=d.get("project"))
         except (ValueError, OSError): pass                    # evidence is a bonus: never fail the pane over it
         return 0
+    if a.handoff:
+        import handoff
+        folder = a.project or os.getcwd()
+        session = a.session or next((r[3] for r in reversed(coach.load_full(coach.HIST)) if r[1] == folder and r[3]), "")
+        if not session: print("no session in this folder to hand off", file=sys.stderr); return 1
+        try: rec = handoff.make(session, folder)
+        except (RuntimeError, OSError) as e: print(str(e)[:160] or "the handoff failed", file=sys.stderr); return 1
+        if a.copy: rec["copied"] = bool(coach.copy_text(rec["text"]))
+        sys.stdout.write(json.dumps(rec)); return 0
     if a.rewrite:
         draft = sys.stdin.buffer.read().decode("utf-8", "replace")
         if hold_for(a.project) != "rewrite": print("rewrite is off here", file=sys.stderr); return 1
