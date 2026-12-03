@@ -2,7 +2,7 @@
 import os, sys, time, unittest
 from unittest import mock
 
-from test_watch import Base, history, plain, ADVICE, SOLID
+from test_watch import Base, history, plain, ADVICE, SOLID, VAGUE
 import coach, watch
 
 
@@ -28,7 +28,7 @@ class Switch(Base):
 
 class Frames(Base):
     def working(self):
-        history(self.cfg, [("s", "p", SOLID)])
+        history(self.cfg, [("s", "p", VAGUE)])                    # a prompt the gate sends to Claude, so it is queued
         self.write_json("config.json", {"panel_ai": True})
         st = watch.build(self.path); ui = watch.new_ui()
         ui["pending"][st["entries"][-1]["key"]] = time.time()

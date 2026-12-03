@@ -69,9 +69,9 @@ class Autopilot(Base):
         acts = watch.autopilot(st, self.ui, self.io)
         self.assertEqual(acts, [("enhance", key_for(3, self.texts[3]))])                # 6 analysed, 5 failed, 4 opted out
 
-    def test_one_liners_are_not_worth_a_call(self):
+    def test_replies_and_clear_prompts_are_not_worth_a_call(self):
         self.write_json("config.json", {"panel_ai": True}); self.write_json("learned.json", fresh_learned())
-        history(self.cfg, [("now", "p", "continue"), ("now", "p", "rename x to y")])
+        history(self.cfg, [("now", "p", "continue"), ("now", "p", "rename getUser to findUser in src/users.ts")])   # a reply, a clear one
         self.assertEqual(watch.autopilot(watch.build(self.path), self.ui, self.io), [])
 
     def test_the_history_review_starts_when_none_exists_and_never_twice_in_half_an_hour(self):

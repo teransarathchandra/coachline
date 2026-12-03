@@ -379,9 +379,31 @@ def copy_text(text):
         return "terminal (OSC 52)"
     return None
 
+# --- the gate: which prompts Claude analyses (0.20). Length was the old test, and it was backwards: long, concrete prompts got advice
+# they did not need, short vague ones none. Now Claude sees a prompt that lacks something; the rest show the meter and keep Analyse.
+GATE_REASONS = ("complaint", "command", "reply", "paste", "vague", "clear")
+GATE_T = 0.85  # the vagueness score from which a prompt is analysed: with GATE_RULES, 31% of the author's typed prompts over 30 days
+GATE_RULES = ("no-vague", "dont-touch", "rejection-loop")   # need Claude: what 'good' means, what must not change, why the last try
+                                                            # missed. done-when and evidence have their fix on the card already
+COMPLAINT = re.compile(r"\b(still|again|broken|wrong|not working|(does|is|are|did|do)n'?t work(ing)?|fail(s|ed|ing))\b", re.I)
+REPLY = re.compile(r"^(y|yes|yep|yeah|no|nope|ok|okay|sure|fine|continue|go( ahead| on)?|do it|proceed|ship it|lgtm|thanks|thank you|"
+                   r"(sounds|looks) good|approved?|perfect|great|next|merge( it)?|commit( it)?|push( it)?)\b[\w\s,.!']{0,30}$", re.I)
+BARE_COMMAND = re.compile(r"^/[\w:.-]+$")
+
+def gate(text, fails):
+    """(analyse, reason) for one prompt; first match wins. Never sends anything: the autopilot reads it."""
+    t = text.strip(); b = body(t)
+    if COMPLAINT.search(b): return True, "complaint"
+    if BUILTIN.match(t) or BARE_COMMAND.match(t): return False, "command"
+    if REPLY.match(b) and not is_correction(b) and len(b.split()) <= 6: return False, "reply"
+    if PASTE.search(t) and len(b.split()) < 3: return False, "paste"
+    if any(f in GATE_RULES for f in fails) or vagueness(t) >= GATE_T: return True, "vague"
+    return False, "clear"
+
 def advisable(text, fails):
-    """Worth an LLM call: a rule fired, or it is long enough to be a real task (not 'continue' or 'yes')."""
-    return bool(fails) or len(body(text).split()) >= 6
+    """Worth an LLM call (the gate's verdict). If the gate itself breaks, analyse: the old behaviour, never a silent skip."""
+    try: return gate(text, fails)[0]
+    except Exception: return True
 
 # --- Claude-driven analysis, started by the panel in detached background processes ------------------
 ALIVE = os.path.join(STATE, "watch.alive")  # watch.py touches this every second while it is open
