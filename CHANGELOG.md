@@ -6,6 +6,8 @@ All notable changes to coachline. Versions follow [semantic versioning](https://
 
 - **Hold rewrite** (`/coach hold rewrite`): the first Enter does not start Claude; your prompt goes back in the box while Claude writes a better version, which lands in the box with its `[ASK: …]` gaps in bold and in the panel as **Not sent yet**. The next Enter sends what the box holds. Short replies, commands, prompts with an image and prompts sent while Claude works go straight through. The sent prompt is not analysed a second time. It works with Claude analysis on or off (turning it on is your yes to Claude seeing each prompt); a project in `llm-off.txt` holds vague prompts only.
 
+- **Handoff and Continue**: **Hand off** in the Claude Code pane (or `/coach handoff`) writes a next-session prompt of the thread (goal, decisions, open items, files touched, next step), saves it and copies it. A new session in that folder shows **Continue from <date>** cards whose **Use** fills the box, and a single fresh handoff is the empty box's Tab suggestion. A new session also offers a handoff of your last session there when it had 5+ prompts. Claude writes it through your subscription, redacted; a project in `llm-off.txt` gets a local skeleton.
+
 ## 0.18.0 (2026-10-22)
 
 Use and a hint as you type, the Library of prompts that worked, what vague prompts cost you, opt-in hold, a quality meter, and a website.

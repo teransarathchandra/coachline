@@ -173,15 +173,20 @@ def transcript_prompts(session):
                 if '"human"' not in l: continue                # most rows are tool calls: skip them unparsed
                 try:
                     r = json.loads(l)
-                    if r.get("type") != "user" or (r.get("origin") or {}).get("kind") != "human" or r.get("isMeta") or r.get("isSidechain"): continue
-                    c = r["message"]["content"]
-                    parts = [c] if isinstance(c, str) else [b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text"]
-                    text = "\n".join(t for t in parts if t.strip() and not TAGGED.match(t)).strip()
+                    text = typed_text(r)
+                    if text is None: continue
                     ms = int(dt.datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
                 if text: out.append((ms, r.get("cwd") or "", text))
     return out
+
+def typed_text(r):
+    """A transcript row's text if it is a prompt you typed (origin human, not meta, not a subagent's), else None. Raises on odd rows."""
+    if r.get("type") != "user" or (r.get("origin") or {}).get("kind") != "human" or r.get("isMeta") or r.get("isSidechain"): return None
+    c = r["message"]["content"]
+    parts = [c] if isinstance(c, str) else [b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text"]
+    return "\n".join(t for t in parts if t.strip() and not TAGGED.match(t)).strip()
 
 def sync_transcript(session, rows):
     """A session that history.jsonl has no line of (the desktop app and the editors write none): its prompts from its transcript,
@@ -377,6 +382,8 @@ REVIEW_LOCK = os.path.join(STATE, "review.running")  # review.py holds this whil
 STALE_DAYS = 7          # a per-tab or per-session file untouched this long belongs to a tab or session that is gone
 REWRITES_KEEP = 5000    # rewrites.jsonl keeps its newest lines; later lines win anyway
 DRAFTS = os.path.join(STATE, "drafts.jsonl")      # hold rewrite: Claude's better version of a prompt before it is sent (drafts.py)
+HANDOFFS = os.path.join(STATE, "handoffs.jsonl")  # next-session prompts written from a thread (handoff.py), kept HANDOFF_DAYS
+HANDOFF_DAYS = 30
 SWEPT = ("current-session-*.json", "watch-*.alive", "watch-*.launching", "pane-*.json", "pane-*.lock")
 OUTCOMES = os.path.join(STATE, "outcomes.jsonl")   # turns you interrupted, prompts your next one corrected: one line each, kept OUTCOME_DAYS
 OUTCOME_DAYS = 90
@@ -482,6 +489,7 @@ def sweep(now=None):
     import drafts
     _rewrite(DRAFTS, lambda lines: lines[-drafts.KEEP:])
     _rewrite(OUTCOMES, _recent((time.time() if now is None else now) - OUTCOME_DAYS * 86400))
+    _rewrite(HANDOFFS, _recent((time.time() if now is None else now) - HANDOFF_DAYS * 86400))
     import library                                    # here, not at the top: library imports this module
     library.promote_due(now)
     return gone

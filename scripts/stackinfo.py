@@ -117,3 +117,33 @@ def detect(project):
         return []
     except (OSError, ValueError, TypeError, AttributeError):
         return []
+
+
+ROOT_MARKS = MANIFESTS + ("Makefile", ".git")
+
+
+def _scratch_roots():
+    """Folders whose edits never name a project: Claude's own config, the temp folder, scratchpads."""
+    import tempfile
+    return [os.path.join(os.path.expanduser("~"), ".claude"), os.environ.get("CLAUDE_CONFIG_DIR") or "", tempfile.gettempdir(),
+            "/tmp", "/private/tmp"]
+
+
+def root_of(paths):
+    """The project the edited files sit in: each file's nearest folder at or above it holding a manifest, a Makefile or .git (below
+    the home folder); the one holding the most files wins, ties to the latest. Files under _scratch_roots() do not count. Never raises."""
+    try:
+        skip = [os.path.realpath(r) for r in _scratch_roots() if r]
+        home = os.path.realpath(os.path.expanduser("~"))
+        count, last = {}, {}
+        for i, p in enumerate(paths):
+            f = os.path.realpath(p)
+            if any(f == s or f.startswith(s.rstrip(os.sep) + os.sep) for s in skip): continue
+            d = os.path.dirname(f)
+            while d and d != home and os.path.dirname(d) != d:
+                if any(os.path.exists(os.path.join(d, m)) for m in ROOT_MARKS):
+                    count[d] = count.get(d, 0) + 1; last[d] = i; break
+                d = os.path.dirname(d)
+        return max(count, key=lambda d: (count[d], last[d])) if count else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
