@@ -5,6 +5,8 @@
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
   python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --handoff [--session ID] [--project DIR] [--copy]   a next-session prompt of this thread (JSON); --copy copies it
+  python pane.py --proof --session ID [--project DIR]   the done check of the last turn (JSON or null); the turn.complete event's
+                                                   {answer, aborted} on stdin
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
   python pane.py --mark dismissed|adopted ID       hide a web suggestion for good, or note that you use it (the pane's buttons)
   python pane.py --research KEY [--session ID]     search the web again for one analysed prompt (the pane's Look again button)
