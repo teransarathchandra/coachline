@@ -1,6 +1,6 @@
 # coachline 0.20 "Quiet core": delivery report
 
-Branch `feature/coachline-next-generation`, worktree `../coachline-next-generation`, based on 0.19 PR 2's commit `e6550e6`.
+Branch `feature/coachline-next-generation`, worktree `../coachline-next-generation`, rebased onto `main` at `50ff498` (0.19 PR 2 merged as #63).
 Local commits only; nothing pushed. Design: `docs/superpowers/specs/2026-12-03-quiet-core-design.md`. Plan: `docs/superpowers/plans/2026-12-03-quiet-core.md`.
 
 ## A. Product assessment
@@ -62,13 +62,14 @@ No database exists. New file: `~/.claude/coach/gate.jsonl`, trimmed to 5,000 lin
 
 ## E. Technical quality
 
-- `python3 -m unittest discover -s tests`: **467 OK, 1 skipped**.
-- `claude plugin test .`: **90/90**.
+- `python3 -m unittest discover -s tests`: **478 OK, 1 skipped** (after the rebase onto `main`).
+- `claude plugin test .`: **94/94**.
 - `claude plugin validate .`: passed, with the same warnings as before this work.
 - tsc 5.6.3: 34 errors, all in `hooks/coachline.test.ts`, none in this branch's lines. The same 34 existed before.
 - A fresh whole-branch review found 1 Critical and 6 Important issues. All were fixed, each with a test that failed first. 14 Minors were deferred (listed in the ledger).
 - No new data leaves the machine. There are no new `claude -p` calls: the gate makes fewer.
 - **Not verified:** a live run in Claude Code; Windows file modes; the two-week measure, which needs you to turn panel AI on.
+- **The "missed" number undercounts.** Replaying the gate over the last 30 days gives 5 misses among 94 skipped prompts (5%), all found through complaint words. The correction phrases match none of the author's prompts, so a skipped prompt followed by a correction is never counted. Read "missed" as a lower bound until PR 3 widens the phrases.
 
 Known limits:
 - English prompts scoring 0.6–0.85 show the hint's "vague" but the card's `skipped: clear`.
@@ -77,11 +78,12 @@ Known limits:
 
 ## F. Git worktree
 
-- Location: `/Users/teransarathchandra/Development/coachline-next-generation`.
-- Branch: `feature/coachline-next-generation`, 10 commits on top of `e6550e6`.
-- The original folder `/Users/teransarathchandra/Development/coachline` was never written to. Its own session is still building 0.19 PR 2 there.
-- To merge: rebase onto the finished PR 2. Small overlaps are expected in `pane.py`, `watch.py`, `coachline.tsx` and `drafts.py`.
-- **Before PR 2 merges:** its `turns-<session>.json` stores raw prompts, answers and commands unredacted. It should call the stronger `redact` and write the file `0600`.
+- Location: `~/Development/coachline-next-generation`.
+- Branch: `feature/coachline-next-generation`, 10 commits on top of `main` (`50ff498`), already rebased.
+  - Two conflicts, both resolved by keeping both sides: `pane.py` (`--proof` and `--acted`) and `docs/usage.md` (Prove it and the gate paragraph).
+- The original folder `~/Development/coachline` was never written to. Only this branch's ref moved. That folder is now on `feat/wasted-turn-evidence`, where another session is building PR 3.
+- The commit "wip: gate decision log…" says one test still fails. It was fixed in the next commit, "test: Use and Copy of an analysis are counted in the pane".
+- **A gap in `main`:** PR 2 merged with `turns-<session>.json` storing raw prompts, answers and commands, unredacted. This branch's session-start sweep makes the file `0600`, but its content stays raw, and new files keep the default mode until that sweep. Fix it in `turns.py`, likely in PR 3, which reads turn data: call `coach.redact` and `coach.private`. Per the decision for this round, this branch doesn't touch `turns.py`.
 
 ## G. Future roadmap
 
@@ -100,3 +102,32 @@ Known limits:
 | Dropped | History cache, module split | 0.6 ms reads; the split maximises conflicts for no user gain |
 
 **Next step for you:** run `/coach panel-ai on`, then check `/coach doctor` after two weeks. The targets: acted on for at least 1 in 3 analysed prompts, and missed for fewer than 1 in 10 skipped ones.
+
+## Rulings made during the build
+
+1. **The gate's threshold.** T = 0.85, counting the qualifier, risky-change and rejection rules, gives 31%, one point over the 20–30% target. Without the qualifier rule it would be 29%, but "handle this carefully and make it good…" would be skipped. Cost if wrong: about 2% more analyses.
+2. **Done-when and evidence rules no longer trigger analysis.** Their fix already shows on the card. Cost if wrong: long prompts lacking a done criterion get no advice from Claude.
+3. **A bare "fail" is not a complaint word** (only fails, failed, failing). Cost if wrong: such prompts are judged by vagueness instead.
+4. **Existing tests updated for the new gate.** A one-liner test was renamed, and a motion fixture uses a vague prompt. No behaviour cost.
+5. **The gate's safe wrapper is `coach.gate_verdict`**, because `coach.verdict` already existed.
+6. **The skipped reason shows only on prompts that have a card** (3+ words). Shorter prompts never had one.
+7. **"No project" means `library.scope()` returns None**: the home folder, or a folder with no git and no manifest and not inside a repo. Cost if wrong: a project with neither is treated as home and lists every project's prompts.
+8. **Two Library tests changed** to the new rule (no project → every project's prompts). A check that another project sees only its own was added.
+9. **English prompts scoring 0.6–0.85** show the hint's "vague" but `skipped: clear` on the card. T was tuned to the agreed band. Cost if wrong: mildly vague prompts go without Claude's advice; they keep the hint and Analyse.
+
+## Deferred minors from the final review
+
+1. `REPLY` swallows short instructions ("great, now make it faster").
+2. The `Authorization:` rule eats prose and paths ("Authorization: middleware/permissions.ts should…").
+3. A private-key header with no END line drops the rest of the prompt.
+4. PGP private key blocks are not redacted.
+5. A password containing `@` leaks its tail in URL credentials.
+6. The decision log's dedupe also matches Use/Copy lines, so a decision after an early Copy isn't logged.
+7. Doctor's analysed % counts commands and replies in its denominator, so it reads lower than 31%.
+8. `skipped: clear` can appear on a card that lists a failing rule's local fix.
+9. The Library at home reads `llm-off.txt` once per project (about 6.6 ms at 500 items in 30 projects), twice per refresh.
+10. The new redaction patterns add to the existing quadratic worst case on 20,000-character runs of word characters.
+11. A drafted skill description like `true`, `no` or `123` isn't quoted as a YAML string. No key injection is possible.
+12. `coach.draft()` writes `SKILL.md` without `private()` until the next sweep.
+13. A new install's state folder is `0755` until the first session-start sweep.
+14. A saved prompt with a home path redacted under the old rules is suggested again right after Use.
