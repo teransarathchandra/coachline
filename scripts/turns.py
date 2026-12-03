@@ -118,4 +118,4 @@ def cached(session, with_key=False):
 def project(f, folder):
     """The project the thread works in: the one holding most of its edited files, else the nearest marked folder at or above the
     session folder (below home), else None."""
-    return stackinfo.root_of((f or {}).get("files") or []) or (stackinfo.root_of([os.path.join(folder, "_")]) if folder else None)
+    return stackinfo.root_of((f or {}).get("files") or []) or (stackinfo.root_of([os.path.join(folder, "_")], scratch=True) if folder else None)

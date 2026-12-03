@@ -31,13 +31,18 @@ def _records():
 
 def rewrite(text, session, project=None):
     """The advisor's answer for a draft: {"after", "advice"}, saved for the pane. Raises RuntimeError or ValueError (no better prompt)."""
-    import advisor
+    import advisor, stackinfo, turns
     started = time.time()     # when you held it: an Enter after this sent it, whenever Claude answers
     rows = coach.load_full(coach.HIST)
     fails = [n for n, fn in coach.RULES if not fn(text, None)]
-    adv = advisor.advise(coach.redact(text), fails, timeout=TRY_SECONDS, context=coach.thread_context(rows, session))
+    cmd = stackinfo.check(turns.project(turns.cached(session) if session else None, project))
+    asked = not stackinfo.says_check(text, cmd)          # a draft that says how it is checked keeps its own words
+    adv = advisor.advise(coach.redact(text), fails, timeout=TRY_SECONDS, context=coach.thread_context(rows, session),
+                         check=stackinfo.check_line(cmd) if asked else None)
     after = adv.get("after", "").strip()
     if not after: raise ValueError("Claude gave no better prompt")
+    if asked and cmd and cmd not in after:               # Claude dropped it, or the trim did: the better prompt still carries it
+        after = adv["after"] = after + "\n\n" + stackinfo.check_line(cmd)
     rec = {"ts": started, "session": session or "", "text": coach.redact(text)[:2000], "keys": [sha(text), sha(after)], "advice": adv}
     os.makedirs(os.path.dirname(coach.DRAFTS), exist_ok=True)
     with open(coach.DRAFTS, "a", encoding="utf-8") as f: f.write(json.dumps(rec) + "\n")

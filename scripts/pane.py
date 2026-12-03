@@ -130,15 +130,12 @@ def hold_for(project=None):
     return m
 
 
-SAYS_CHECK = re.compile(r"\b(tests? pass|passes|passing|builds?|typecheck|pytest|verify|prove)\b", re.I)
-
-
 def draft_check(draft, project=None, session=None):
     """The project's check for a draft that does not say how to check yet, else None. Reads only the cached turn facts, never the
     transcript: Enter must not wait on it."""
     import turns
     cmd = stackinfo.check(turns.project(turns.cached(session) if session else None, project))
-    return None if not cmd or cmd in draft or SAYS_CHECK.search(draft) else cmd
+    return None if not cmd or stackinfo.says_check(draft, cmd) else cmd
 
 
 def score(draft, project=None, session=None):

@@ -129,11 +129,12 @@ def _scratch_roots():
             "/tmp", "/private/tmp"]
 
 
-def root_of(paths):
+def root_of(paths, scratch=False):
     """The project the edited files sit in: each file's nearest folder at or above it holding a manifest, a Makefile or .git (below
-    the home folder); the one holding the most files wins, ties to the latest. Files under _scratch_roots() do not count. Never raises."""
+    the home folder); the one holding the most files wins, ties to the latest. Files under _scratch_roots() do not count unless
+    scratch is true (a session folder, not an edit). Never raises."""
     try:
-        skip = [os.path.realpath(r) for r in _scratch_roots() if r]
+        skip = [] if scratch else [os.path.realpath(r) for r in _scratch_roots() if r]
         home = os.path.realpath(os.path.expanduser("~"))
         count, last = {}, {}
         for i, p in enumerate(paths):
@@ -207,6 +208,14 @@ def check(root):
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return None
+
+
+SAYS_CHECK = re.compile(r"\b(tests? pass|passes|passing|builds?|typecheck|pytest|verify|prove)\b", re.I)
+
+
+def says_check(text, cmd=None):
+    """Whether a prompt already says how its work is checked: the command itself, or words like "until the tests pass"."""
+    return bool((cmd and cmd in text) or SAYS_CHECK.search(text))
 
 
 def check_line(cmd):

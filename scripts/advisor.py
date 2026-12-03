@@ -100,11 +100,14 @@ def catalog_block(inst, avail):
             f"AVAILABLE (plugins not installed; install with /plugin install <name>):\n{lines(avail, 50)}")
 
 
-def build_prompt(text, fails, inst, avail, context=()):
+def build_prompt(text, fails, inst, avail, context=(), check=None):
+    """check: the sentence saying what proves the work done here (stackinfo.check_line), for the better prompt to carry."""
     ctx = ("EARLIER PROMPTS IN THIS CONVERSATION (context only, oldest first; they tell you what 'this' and 'it' refer to):\n"
            + "\n".join(f"- {c[:300]}" for c in context) + "\n\n") if context else ""
+    chk = (f"HOW THIS PROJECT IS CHECKED: {check}\nPut this in \"after\" as its done criterion, in these words, unless the user "
+           "prompt already says how to check its work.\n\n") if check else ""
     return (f"{INSTRUCTIONS}\n\n{catalog_block(inst, avail)}\n\n---\nFailed prompt checks (local rules): {', '.join(fails) or 'none'}\n\n"
-            f"{ctx}USER PROMPT:\n{text[:2000]}")
+            f"{ctx}{chk}USER PROMPT:\n{text[:2000]}")
 
 
 def _pick(raw, allowed, limit):
@@ -149,12 +152,12 @@ def validate(d, inst, avail, text=""):
             "after": trim(unpasted(coach.clean(d.get("after", ""), keep_newlines=True).strip(), text)), "dropped": max(dropped, 0)}
 
 
-def advise(text, fails, timeout=120, model=None, context=()):
+def advise(text, fails, timeout=120, model=None, context=(), check=None):
     """One claude -p call (one retry if the answer is not JSON: a long prompt sometimes gets answered instead of analysed).
     Raises RuntimeError (claude failed) or ValueError (unusable answer)."""
     model = model or coach.model_for("fast")
     inst, avail = catalog()
-    prompt = build_prompt(text, fails, inst, avail, context)
+    prompt = build_prompt(text, fails, inst, avail, context, check)
     try:
         return validate(parse_json(coach.ask_claude(prompt, model=model, timeout=timeout)), inst, avail, text)
     except ValueError:
