@@ -4,14 +4,13 @@ Claude writes it (your own `claude -p`, the "research" model) from the thread's 
 a project in llm-off.txt gets a local skeleton instead. Each handoff is one line of handoffs.jsonl (kept coach.HANDOFF_DAYS): when,
 the session, the folder it was made in, the project it worked in, its goal and its text, redacted.
 """
-import glob, json, os, re, time, uuid
+import json, os, re, time, uuid
 
-import coach, stackinfo
+import coach, stackinfo, turns
 
 LAST_PROMPTS = 40          # the newest prompts sent to Claude
 ANSWER_CHARS = 600         # each answer cut to this
 MAX_CHARS = 30000          # everything sent, instructions included
-EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 GOAL = re.compile(r"^[\s*#>_-]*goal[\s*_]*:[\s*_]*(.+)$", re.I | re.M)
 
 ASK = """Write a handoff: the prompt that starts the next Claude Code session on this work, so nothing needs re-explaining.
@@ -30,28 +29,8 @@ The thread (your prompts and Claude's answers, oldest first):
 def thread(session):
     """{"prompts", "answers", "files"} of a session: from its transcript (answers[i] is Claude's last text of prompt i's turn), else
     the session's prompts in history.jsonl with no answers or files."""
-    prompts, answers, files = [], [], []
-    for p in glob.glob(os.path.join(coach.CONFIG, "projects", "*", session + ".jsonl")):
-        try: f = open(p, encoding="utf-8")
-        except OSError: continue
-        with f:
-            for line in f:
-                try:
-                    r = json.loads(line)
-                    if r.get("isSidechain"): continue
-                    text = coach.typed_text(r)
-                    if text is not None:
-                        if text: prompts.append(text); answers.append("")
-                        continue
-                    if r.get("type") != "assistant" or not prompts: continue
-                    for b in r["message"]["content"]:
-                        if not isinstance(b, dict): continue
-                        if b.get("type") == "text" and (b.get("text") or "").strip(): answers[-1] = b["text"].strip()
-                        if b.get("type") == "tool_use" and b.get("name") in EDITS:
-                            fp = (b.get("input") or {}).get("file_path") or (b.get("input") or {}).get("notebook_path")
-                            if isinstance(fp, str) and fp and fp not in files: files.append(fp)
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
+    ts = turns.read(session)
+    prompts, answers, files = [t["prompt"] for t in ts], [t["answer"] for t in ts], turns.edited(ts)
     if not prompts:
         prompts = [r[2] for r in coach.load_full(coach.HIST) if r[3] == session and r[2].strip()[:1] not in ("/", "!", "#")]
         answers = [""] * len(prompts)

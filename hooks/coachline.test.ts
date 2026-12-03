@@ -1282,7 +1282,7 @@ const HANDOFF_B = { id: 'h2', date: '1 Dec', goal: 'add the csv export', text: '
 const FRESH = (over = {}) => STATE({ entries: [], handoffs: { continue: [HANDOFF_A, HANDOFF_B], suggest: null, offer: null, ...over } })
 const MADE = JSON.stringify({ id: 'h9', ts: 1, session: 'a', folder: '/w', project: null, goal: 'g', text: 'Goal: g\nNext step: x', local: false })
 
-function handoffWorld(on: On, state: string, made: { out: string; exit?: number; gate?: Promise<unknown> } = { out: MADE }, box: string | { text: string } = '') {
+function handoffWorld(on: On, state: string, made: { out: string; exit?: number; gate?: Promise<unknown>; proof?: string } = { out: MADE }, box: string | { text: string } = '') {
   base(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
@@ -1291,16 +1291,19 @@ function handoffWorld(on: On, state: string, made: { out: string; exit?: number;
   const fills: string[] = []
   const copies: string[] = []
   const suggested: string[] = []
+  const stdins: Record<string, string | undefined> = {}
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('prompt.fill', ($, e) => (fills.push(e.text), { isFilled: true }))
   on('ui.copy', ($, e) => (copies.push(e.text), { value: { isCopied: true } }))
   on('prompt.suggest', ($, e) => (suggested.push(e.text), { isShown: true }))
   on('process.run', async ($, e) => {
     ran.push([...e.argv])
     if (e.argv.includes('--version')) return RESULT('Python 3.13.0')
+    if (e.argv.includes('--proof')) return (stdins.proof = e.init?.stdin, RESULT(made.proof ?? 'null'))
     if (e.argv.includes('--handoff') && made.gate) await made.gate
     return e.argv.includes('--handoff') ? RESULT(made.out, made.exit ?? 0) : RESULT(state)
   })
-  return { ran, fills, copies, suggested }
+  return { ran, fills, copies, suggested, stdins }
 }
 
 test('a fresh session shows Continue cards from this folder\'s handoffs, and Use fills the box', async ($, on) => {
@@ -1411,5 +1414,103 @@ test('a second Hand off while one is writing starts no second handoff', async ($
   await first
   await settle()
   expect(w.ran.filter(a => a.includes('--handoff')).length).toBe(1)
+  await ui.unmount()
+})
+
+// 0.19 Prove it: the project's check under the box and in the pane's Add the check
+test('a draft that does not say how to check shows the project\'s check under the box; --score names the session', async ($, on) => {
+  const w = hinting(on, { score: () => ({ meter: '▰▱▱▱▱', hint: null, words: 4, hold: false, mode: 'off', check: 'npm test' }) })
+  await $.session.start(START)
+  await draw($)
+  await w.clock.advance(600)
+  await draw($)
+  expect(w.tails.at(-1)).toBe('· ▰▱▱▱▱  · check: npm test')
+  expect(w.runs.find(a => a.includes('--score'))?.slice(-5)).toEqual(['--score', '--session', 's1', '--project', '/w'])
+})
+
+const CHECK = { command: 'npm test', line: 'Done when `npm test` passes: show me its output.' }
+for (const [box, filled] of [['fix the parser', `fix the parser\n\n${CHECK.line}`], ['', CHECK.line]] as const) {
+  test(`Add the check appends the project's check to the draft${box ? '' : ' (an empty box: the line alone)'}`, async ($, on) => {
+    const w = handoffWorld(on, STATE({ entries: [ENTRY], check: CHECK }), { out: MADE }, box)
+    await $.session.start(START)
+    await settle()
+    const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+    await ui.press({ key: 'addcheck' })
+    await settle()
+    expect(w.fills).toEqual([filled])
+    await ui.unmount()
+  })
+}
+
+test('Add the check does not add it twice', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY], check: CHECK }), { out: MADE }, `fix the parser\n\n${CHECK.line}`)
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  await ui.press({ key: 'addcheck' })
+  await settle()
+  expect(w.fills).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /the check is already in your prompt/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('no check known: no Add the check', async ($, on) => {
+  handoffWorld(on, STATE({ entries: [ENTRY] }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  expect(await ui.find({ type: 'Button', key: 'addcheck' }).catch(() => undefined)).toBeUndefined()
+  await ui.unmount()
+})
+
+// 0.19 The done check: a turn that edited files and said done with no check after; Ask for proof on its card and as Tab
+const PROOF = { key: '2026-12-03T10:00:00.000Z', text: 'Prove it works: run `npm test` and show me the output.', check: 'npm test' }
+const FIXED = (turnId: string) => ({ answer: 'Fixed.', durationMs: 5, isAborted: false, turnId, reason: 'answer' }) as never
+
+test('after a turn that said done with no check, Ask for proof is the Tab suggestion, once per turn', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }), { out: MADE, proof: JSON.stringify(PROOF) })
+  await $.session.start(START)
+  await settle()
+  await $.turn.start({ text: 'fix it', turnId: 't1' } as never)
+  await $.turn.complete(FIXED('t1'))
+  await settle()
+  expect(w.suggested).toEqual([PROOF.text])
+  expect(w.ran.find(a => a.includes('--proof'))?.slice(-5)).toEqual(['--proof', '--session', 's1', '--project', '/w'])
+  expect(JSON.parse(w.stdins.proof ?? '')).toEqual({ answer: 'Fixed.', aborted: false })
+  await $.turn.start({ text: 'and again', turnId: 't2' } as never)
+  await $.turn.complete(FIXED('t2'))                                      // the same turn's check: offered once
+  await settle()
+  expect(w.suggested).toEqual([PROOF.text])
+})
+
+test('no Ask for proof over a draft', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }), { out: MADE, proof: JSON.stringify(PROOF) }, 'something I am typing')
+  await $.session.start(START)
+  await settle()
+  await $.turn.complete(FIXED('t1'))
+  await settle()
+  expect(w.suggested).toEqual([])
+})
+
+test('nothing to prove: no suggestion', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY] }))
+  await $.session.start(START)
+  await settle()
+  await $.turn.complete(FIXED('t1'))
+  await settle()
+  expect(w.suggested).toEqual([])
+})
+
+test('the card\'s done check has an Ask for proof button that fills the box', async ($, on) => {
+  const card = { ...ENTRY, lines: [...ENTRY.lines, ['info', 'head', 'Edited files and said done, but ran no check after', '', null],
+    ['info', 'task', PROOF.text, '', 'proof']] }
+  const w = handoffWorld(on, STATE({ entries: [card], proof: PROOF }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  expect(await ui.find({ type: 'Text', text: /Edited files and said done, but ran no check after/ })).toBeDefined()
+  await ui.press({ key: 'proof' })
+  await settle()
+  expect(w.fills).toEqual([PROOF.text])
   await ui.unmount()
 })

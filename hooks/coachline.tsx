@@ -105,6 +105,8 @@ let want = 0
 let wantUntil = 0
 // a new session's one fresh handoff, offered as the empty box's Tab suggestion: once per session
 let suggested = false
+// the done check last offered as the Tab suggestion (its turn's key): each turn's once
+let proved = ''
 let handing = false            // a handoff is being written: a second press starts none
 const HANDOFF_MS = 150000      // pane.py --handoff: Claude writes it (120 s cap) and the file is saved
 const HANDED = 'handoff saved and copied: a new session here offers it'
@@ -191,6 +193,18 @@ async function refreshOnce($: EngineInterface): Promise<PaneState | null> {
     poll = null
   }
   return s
+}
+
+// The done check after a turn: pane.py --proof with the event's own answer (the transcript's last record may not be written yet).
+// Its prompt is the empty box's Tab suggestion, once per turn; the card's line and button come with the next refresh.
+async function checkProof($: EngineInterface, answer: string, aborted: boolean): Promise<void> {
+  const p = await folder($)
+  const r = await run($, ['--proof', '--session', await $.session.id(), ...(p ? ['--project', p] : [])], JSON.stringify({ answer, aborted }))
+  if (!r.ok) return
+  const d = JSON.parse(r.out) as { key: string; text: string } | null
+  if (!d?.text || d.key === proved || running || (await $.prompt.read()).text.trim()) return
+  proved = d.key
+  await $.prompt.suggest({ text: d.text })
 }
 
 // The empty prompt box's dim suggestion, Tab to take: never over a draft, never twice in a session
@@ -288,12 +302,12 @@ async function score($: EngineInterface, draft: string) {
   try {
     if ((await read($, state))?.hints === false) return
     const p = await folder($)
-    const r = await run($, p ? ['--score', '--project', p] : ['--score'], draft)
+    const r = await run($, ['--score', '--session', await $.session.id(), ...(p ? ['--project', p] : [])], draft)
     if (!r.ok) return
-    const d = JSON.parse(r.out) as { meter: string | null; hint: string | null; words: number; hold?: boolean; mode?: Mode; match?: { id: string; text: string } | null }
+    const d = JSON.parse(r.out) as { meter: string | null; hint: string | null; words: number; hold?: boolean; mode?: Mode; match?: { id: string; text: string } | null; check?: string | null }
     if (d.mode) mode = d.mode
     if ((await $.prompt.read()).text !== draft || pinned === draft) return
-    const tail = d.meter && d.words >= 3 ? `· ${d.meter}${d.hint ? `  ${d.hint}` : ''}${d.match ? '  ↻ similar prompt worked before' : ''}` : null
+    const tail = d.meter && d.words >= 3 ? `· ${d.meter}${d.hint ? `  ${d.hint}` : ''}${d.match ? '  ↻ similar prompt worked before' : ''}${d.check ? `  · check: ${d.check}` : ''}` : null
     await update($, hint, () => ({ draft, tail, hint: d.words >= 3 ? d.hint : null, hold: !!d.hold }))
   } finally {
     scoring = false
@@ -327,6 +341,25 @@ async function fillBox($: EngineInterface, text: string, surface: string): Promi
   const c = await $.ui.copy({ text, surface: surface as never })
   const why = r.refusal === 'no_composer' ? 'no prompt box here' : 'the prompt box did not take it'
   return c.isCopied ? { note: `copied instead: ${why}`, done: true } : { note: NO_CLIPBOARD, done: false }
+}
+
+// Add the check: the sentence that says what proves the work done, after the draft in the box (alone in an empty box); never sent.
+// Where there is no box, it is copied.
+async function addCheck($: EngineInterface, line: string, surface: string): Promise<void> {
+  const box = (await $.prompt.read()).text
+  if (box.includes(line)) {
+    await update($, msg, () => 'the check is already in your prompt')
+    return
+  }
+  const text = box.trim() ? `${box.trimEnd()}\n\n${line}` : line
+  const decorations = [...text.matchAll(ASK)].map(m => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length, bold: true }))
+  const r = await $.prompt.fill({ text, mode: 'replace', decorations })
+  if (r.isFilled) {
+    await update($, msg, () => (line.includes('[ASK:') ? 'check added: fill the [ASK] part, then send' : 'check added: send it when ready'))
+    return
+  }
+  const c = await $.ui.copy({ text: line, surface: surface as never })
+  await update($, msg, () => (c.isCopied ? 'copied the check: paste it into your prompt' : NO_CLIPBOARD))
 }
 
 // The held prompt's better version, from pane.py --rewrite (the draft on stdin). It lands in the box only while the box still holds the
@@ -380,7 +413,7 @@ export const register: Register = on => {
   // prompt: session.attach; at a reload they are already attached
   on('session.start', async ($, e, next) => {
     last = null; running = null; asked = false; held = { text: '', at: -Infinity }; back = null     // a new conversation (/clear, a resume)
-    passNext = false; rewriting = null; pinned = null; suggested = false
+    passNext = false; rewriting = null; pinned = null; suggested = false; proved = ''
     project = e.cwd
     const r = await next(e)
     if ((e.isInteractive && (await $.env.get('OS')) !== 'Windows_NT') || (await $.session.surfaces()).some(x => APPS.includes(x))) wake($)
@@ -449,6 +482,7 @@ export const register: Register = on => {
       if (!e.isAborted && t) void run($, ['--outcome', 'done'], JSON.stringify({ text: t, project })).catch(ignore)   // a library candidate
       asked = !e.isAborted && e.answer.trim().endsWith('?')
       running = null
+      void checkProof($, e.answer, e.isAborted).catch(ignore)
     }
     if (active) await refresh($)
     return r
@@ -541,6 +575,7 @@ export const register: Register = on => {
           {cont}
           {offered && <Button key="offer" label={`Make a handoff of your last session (${offered.date})`}
             onPress={() => handOff($, offered.session, e.surface)} />}
+          {s.check && <Button key="addcheck" label="Add the check" onPress={() => addCheck($, (s.check as { line: string }).line, e.surface)} />}
           <Text dimColor>Send a prompt: coachline coaches it here.</Text>
           {footer}
         </Box>
@@ -611,6 +646,16 @@ export const register: Register = on => {
         )
       }
       if (action === 'enter') return <Button key="whole" label="Show the whole prompt" onPress={() => update($, full, () => true)} />
+      if (action === 'proof') {
+        // the done check: the prompt that asks for proof, and its button; Use fills the box, never sends
+        const ask = async () => { const r = await fillBox($, text, e.surface); await update($, msg, () => r.note) }
+        return (
+          <Box key={`l${n}`} flexDirection="column" gap={app ? sp('xs', 0.25) : 0}>
+            <Text color={app ? undefined : COLOR.task}>{text}</Text>
+            <Button key="proof" label="Ask for proof" onPress={ask} />
+          </Box>
+        )
+      }
       const find = kind === 'better' ? FIND.exec(text) : null
       if (find) {
         const [, num, name, type, used, why] = find
@@ -738,6 +783,7 @@ export const register: Register = on => {
         {s.research && !!cur.after && cur.state !== 'off' && !isLibrary && !unsent && <Button key="research" label="Look again on the web" onPress={research} />}
         <Button key="library" label={isLibrary ? 'Back to the prompt' : `Library (${saved.length})`} onPress={() => update($, showLibrary, v => !v)} />
         {s.entries.length > 0 && s.session && <Button key="handoff" label="Hand off" onPress={() => handOff($, s.session as string, e.surface)} />}
+        {s.check && <Button key="addcheck" label="Add the check" onPress={() => addCheck($, (s.check as { line: string }).line, e.surface)} />}
         {s.patterns.length > 0 && (
           <Box flexDirection="column" gap={app ? sp('xs', 0.25) : 0}>
             <Button key="patterns" label={pats ? 'Hide patterns' : `${s.patterns.length} pattern${s.patterns.length === 1 ? '' : 's'} from your past chats`}

@@ -5,6 +5,8 @@
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
   python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --handoff [--session ID] [--project DIR] [--copy]   a next-session prompt of this thread (JSON); --copy copies it
+  python pane.py --proof --session ID [--project DIR]   the done check of the last turn (JSON or null); the turn.complete event's
+                                                   {answer, aborted} on stdin
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
   python pane.py --mark dismissed|adopted ID       hide a web suggestion for good, or note that you use it (the pane's buttons)
   python pane.py --research KEY [--session ID]     search the web again for one analysed prompt (the pane's Look again button)
@@ -15,7 +17,7 @@ next due) is kept in ~/.claude/coach/pane-<session>.json. When a standalone pane
 import argparse, json, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import coach, discover, drafts, library, review, watch
+import coach, discover, drafts, library, review, stackinfo, watch
 
 LOCK_SECONDS = 30   # a tick holding the lock longer than this died; the next one takes over
 
@@ -83,7 +85,7 @@ LIBRARY_SHOWN = 50
 
 def tick(session, width=80, io=None, now=None, project=None):
     work = coach.auto_open_on()                         # auto-open off: the pane never shows, so nothing is sent and no notice used up
-    st = watch.build(coach.HIST, session=session, notice=work)
+    st = watch.build(coach.HIST, session=session, notice=work, folder=project)
     ui = load_ui(session)
     if work and not standalone_shows(session) and take_lock(session):
         try:
@@ -113,7 +115,11 @@ def tick(session, width=80, io=None, now=None, project=None):
         import handoff
         handoffs = {"continue": [{"id": r["id"], "date": handoff.day(r["ts"]), "goal": r["goal"], "text": r["text"]} for r in handoff.recent(project)],
                     "suggest": handoff.suggestion(project), "offer": handoff.offer(st["session"], project, coach.load_full(coach.HIST))}
-    return {"ai": st["ai"], "hold": hold_for(project), "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
+    import turns
+    cmd = stackinfo.check(turns.project(turns.facts(session), project))
+    check = {"command": cmd, "line": stackinfo.check_line(cmd)}
+    proof = st["entries"][-1].get("proof") if st["entries"] else None
+    return {"ai": st["ai"], "hold": hold_for(project), "check": check, "proof": proof, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
 
@@ -127,14 +133,25 @@ def hold_for(project=None):
     return m
 
 
-def score(draft, project=None):
-    """The hint under the prompt box for a draft being typed, and a saved prompt like it: local only, no lock, no state."""
+def draft_check(draft, project=None, session=None):
+    """The project's check for a draft that does not say how to check yet, else None. Reads only the cached turn facts, never the
+    transcript: Enter must not wait on it."""
+    import turns
+    cmd = stackinfo.check(turns.project(turns.cached(session) if session else None, project))
+    return None if not cmd or stackinfo.says_check(draft, cmd) else cmd
+
+
+def score(draft, project=None, session=None):
+    """The hint under the prompt box for a draft being typed, a saved prompt like it, and the project's check: local only, no lock,
+    no state."""
     words = len(coach.body(draft).split())
     command = draft.lstrip()[:1] in ("!", "#") or coach.BUILTIN.match(draft.strip())   # a shell line, a memory note, a setting
     mode = hold_for(project)
-    if not words or command or not coach.hints_on(): return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": mode}
+    if not words or command or not coach.hints_on():
+        return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": mode, "check": None}
     return {"meter": watch.meter(draft), "hint": coach.hint_for(draft, beginner=coach.level() == "beginner"), "words": words,
-            "hold": mode == "vague", "match": library.match(draft, project) if project else None, "mode": mode}   # hold rides with the draft
+            "hold": mode == "vague", "match": library.match(draft, project) if project else None, "mode": mode,   # hold rides with the draft
+            "check": draft_check(draft, project, session) if words >= 3 else None}
 
 
 def main(argv):
@@ -152,6 +169,8 @@ def main(argv):
     ap.add_argument("--handoff", action="store_true", help="write a next-session prompt of --session (default: this folder's newest "
                     "session) and print it as JSON; --copy also puts it on the clipboard")
     ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
+    ap.add_argument("--proof", action="store_true", help="the done check of --session's last turn as JSON (or null); the turn.complete "
+                    "event's {answer, aborted} on stdin, else read from the transcript")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
     if a.library:
@@ -174,6 +193,13 @@ def main(argv):
                         library.followup(str(d.get("text", "")), prev=str(d.get("prev", "")), project=d.get("project"))
         except (ValueError, OSError): pass                    # evidence is a bonus: never fail the pane over it
         return 0
+    if a.proof:
+        import turns
+        try: ev = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        except ValueError: ev = None
+        if not isinstance(ev, dict) or not a.session: sys.stdout.write("null"); return 0
+        answer = ev.get("answer") if isinstance(ev.get("answer"), str) else None
+        sys.stdout.write(json.dumps(turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted"))))); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()
@@ -192,7 +218,7 @@ def main(argv):
         except (RuntimeError, ValueError, OSError) as e: print(str(e)[:120] or "the rewrite failed", file=sys.stderr); return 1
     if a.score:
         # bytes in, ASCII out: right whatever the console code page (cp1252 on Windows), and JSON.parse reads the escapes
-        sys.stdout.write(json.dumps(score(sys.stdin.buffer.read().decode("utf-8", "replace"), a.project))); return 0
+        sys.stdout.write(json.dumps(score(sys.stdin.buffer.read().decode("utf-8", "replace"), a.project, a.session))); return 0
     if a.enhance:
         coach.spawn_key(a.enhance)
         if a.session:                                   # so the pane shows it as being analysed, and the autopilot does not send it again

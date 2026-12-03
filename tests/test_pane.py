@@ -58,7 +58,7 @@ class Tick(unittest.TestCase):
         self.assertIsNotNone(vague["hint"]); self.assertEqual(len(vague["meter"]), 5); self.assertEqual(vague["words"], 4)
         self.assertIsNone(self.score(SOLID)["hint"])
         self.assertEqual(self.score("x")["words"], 1)
-        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"})
+        self.assertEqual(self.score(""), {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off", "check": None})
         self.assertEqual(self.score("請求モジュールの税計算を地域ごとに見直して、拡張しにくいので読みやすく直してください")["words"], 1)   # UTF-8 in, whatever the code page
 
     def test_score_keeps_the_draft_off_disk(self):
@@ -129,7 +129,7 @@ class Tick(unittest.TestCase):
         self.assertIsNone(self.tick(session="s3")["unsent"])
 
     def test_score_is_quiet_for_commands_and_with_hints_off(self):
-        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off"}
+        nothing = {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": "off", "check": None}
         for draft in ("!git status --short now", "# always use pnpm here", "/model sonnet please now"):
             self.assertEqual(self.score(draft), nothing, draft)
         coach.set_setting("hints", False)
@@ -318,6 +318,97 @@ class Tick(unittest.TestCase):
             self.assertEqual(pane.main(["--research", key]), 1)
         sr.assert_called_once_with(key)
         self.assertFalse(self.tick()["research"])
+
+class ProveIt(unittest.TestCase):
+    """The project's check while drafting: under the box (score) and in the pane (the tick)."""
+    def setUp(self):
+        Tick.setUp(self)
+        import stackinfo
+        self.scratch = mock.patch.object(stackinfo, "_scratch_roots", lambda: [os.path.join(self.cfg, "scratch")]); self.scratch.start()
+
+    def tearDown(self):
+        self.scratch.stop(); Tick.tearDown(self)
+
+    DRAFT = "fix the parser for empty input"
+
+    def project(self, name, files):
+        d = os.path.join(self.cfg, name)
+        for f, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+            with open(os.path.join(d, f), "w", encoding="utf-8") as fh: fh.write(text)
+        return d
+
+    def transcript(self, session, edits, mode="w"):
+        d = os.path.join(self.cfg, "projects", "-w"); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, session + ".jsonl"), mode, encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "go"},
+                                "timestamp": "2026-12-03T10:00:00.000Z"}) + "\n")
+            f.write(json.dumps({"type": "assistant", "message": {"stop_reason": "end_turn", "content":
+                                [{"type": "tool_use", "name": "Edit", "input": {"file_path": e}} for e in edits]}}) + "\n")
+
+    def setUpProjects(self):
+        self.js = self.project("web", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+        self.mk = self.project("tool", {"Makefile": "test:\n\t./t\n"})
+
+    def test_score_names_the_check_of_the_edited_project(self):
+        import turns
+        self.setUpProjects(); self.transcript("s1", [os.path.join(self.js, "a.js")]); turns.facts("s1")
+        self.assertEqual(pane.score(self.DRAFT, None, "s1")["check"], "npm test")
+
+    def test_score_is_quiet_when_the_draft_already_says_how_to_check(self):
+        self.setUpProjects()
+        for d in (self.DRAFT + ", then run npm test", self.DRAFT + " until the tests pass", self.DRAFT + " and make sure it builds",
+                  "!ls -la here", "/clear", "fix it"):
+            self.assertIsNone(pane.score(d, self.js)["check"], d)
+
+    def test_score_never_reads_the_transcript(self):
+        import turns
+        self.setUpProjects()
+        self.transcript("s1", [os.path.join(self.mk, "m.c")]); turns.facts("s1")
+        self.transcript("s1", [os.path.join(self.js, "a.js")] * 3, mode="a")       # grew since: the cache is stale
+        with mock.patch.object(turns, "read", side_effect=AssertionError("read the transcript")):
+            self.assertEqual(pane.score(self.DRAFT, self.js, "s1")["check"], "make test")     # the cache's project
+            self.assertEqual(pane.score(self.DRAFT, self.js, "s2")["check"], "npm test")      # no cache: the folder's
+
+    def test_tick_carries_the_check_and_its_line(self):
+        self.setUpProjects(); self.transcript("s1", [os.path.join(self.js, "a.js")])
+        history(self.cfg, [("s1", self.js, SOLID)])
+        self.assertEqual(pane.tick("s1", width=80, io=self.io, project=self.js)["check"],
+                         {"command": "npm test", "line": "Done when `npm test` passes: show me its output."})
+        home = pane.tick("s9", width=80, io=self.io, project=os.path.expanduser("~"))["check"]
+        self.assertIsNone(home["command"]); self.assertIn("[ASK: how to check]", home["line"])
+
+
+class DoneCheck(unittest.TestCase):
+    setUp, tearDown = ProveIt.setUp, ProveIt.tearDown
+    project, transcript = ProveIt.project, ProveIt.transcript
+
+    def proof(self, stdin, *extra):
+        """pane.py --proof in-process (the temp folder is a scratch root only this process can patch), the event on stdin."""
+        import contextlib, io
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8")))), contextlib.redirect_stdout(out):
+            self.assertEqual(pane.main(["--proof", "--session", "s1", *extra]), 0)
+        return json.loads(out.getvalue())
+
+    def test_tick_and_proof_agree(self):
+        import turns
+        js = self.project("web", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+        self.transcript("s1", [os.path.join(js, "a.js")])               # edited; no answer on disk yet
+        history(self.cfg, [("s1", js, SOLID)])
+        self.assertIsNone(pane.tick("s1", width=80, io=self.io, project=js)["proof"])
+        want = turns.proof("s1", js, answer="Fixed.")
+        self.assertEqual(want["check"], "npm test")
+        self.assertEqual(self.proof(json.dumps({"answer": "Fixed.", "aborted": False}), "--project", js), want)
+        self.assertIsNone(self.proof(json.dumps({"answer": "Fixed.", "aborted": True}), "--project", js))
+        self.assertIsNone(self.proof("not json", "--project", js))
+        with open(os.path.join(self.cfg, "projects", "-w", "s1.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Fixed."}]}}) + "\n")
+        t = pane.tick("s1", width=80, io=self.io, project=js)
+        self.assertEqual(t["proof"], want)
+        self.assertEqual([l for l in t["entries"][-1]["lines"] if l[4] == "proof"], [["info", "task", want["text"], "", "proof"]])
+        self.assertEqual(self.proof("", "--project", js), want)          # empty stdin: from the transcript
+
 
 class Actions(unittest.TestCase):
     def test_enhance_starts_one_background_analysis(self):

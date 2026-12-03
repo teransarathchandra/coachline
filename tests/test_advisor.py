@@ -100,6 +100,16 @@ class Advise(AdvisorBase):
         self.assertLess(with_ctx.index("- make it dark"), with_ctx.index("USER PROMPT:"))
         self.assertNotIn("EARLIER PROMPTS", advisor.build_prompt("x y z", [], inst, avail))
 
+    def test_the_projects_check_goes_in_before_the_prompt(self):
+        inst, avail = advisor.catalog()
+        line = "Done when `npm test` passes: show me its output."
+        p = advisor.build_prompt("fix the parser", [], inst, avail, context=["x"], check=line)
+        self.assertIn("HOW THIS PROJECT IS CHECKED: " + line, p)
+        self.assertLess(p.index("EARLIER PROMPTS"), p.index("HOW THIS PROJECT IS CHECKED"))
+        self.assertLess(p.index("HOW THIS PROJECT IS CHECKED"), p.index("USER PROMPT:"))
+        self.assertIn("done criterion", p)
+        self.assertNotIn("HOW THIS PROJECT IS CHECKED", advisor.build_prompt("fix the parser", [], inst, avail))
+
     def test_a_prose_answer_is_retried_once_and_then_given_up_on(self):
         marker = os.path.join(self.cfg, "bad-once")
         os.environ["FAKE_BAD_ONCE"] = marker; os.environ["FAKE_JSON"] = "{}"

@@ -52,6 +52,34 @@ class Drafts(unittest.TestCase):
         self.assertEqual(drafts.lookup("  " + AFTER + "\n")["after"], AFTER)
         self.assertIsNone(drafts.lookup("something else"))
 
+    def jest(self):
+        d = os.path.join(self.cfg, "web"); os.makedirs(d)
+        with open(os.path.join(d, "package.json"), "w") as f: json.dump({"scripts": {"test": "jest"}}, f)
+        return d
+
+    def test_the_better_prompt_says_how_to_check(self):
+        line = "Done when `npm test` passes: show me its output."
+        r = self.rewrite(DRAFT, project=self.jest())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HOW THIS PROJECT IS CHECKED: " + line, self.sent())
+        self.assertEqual(json.loads(r.stdout)["after"], AFTER + "\n\n" + line)        # Claude left it out: added
+        self.assertEqual(drafts.lookup(DRAFT)["after"], AFTER + "\n\n" + line)
+
+    def test_a_better_prompt_that_names_the_check_is_kept(self):
+        named = "Add a dark mode toggle to src/settings.tsx; run npm test."
+        r = self.rewrite(DRAFT, project=self.jest(), answer=json.dumps({"task": "feature", "after": named}))
+        self.assertEqual(json.loads(r.stdout)["after"], named)
+
+    def test_a_draft_that_says_how_to_check_gets_no_check(self):
+        r = self.rewrite(DRAFT + " until the tests pass", project=self.jest())
+        self.assertNotIn("HOW THIS PROJECT IS CHECKED", self.sent())
+        self.assertEqual(json.loads(r.stdout)["after"], AFTER)
+
+    def test_no_check_known_asks_for_one_without_adding_it(self):
+        r = self.rewrite(DRAFT, project=os.path.join(self.cfg, "empty"))
+        self.assertIn("HOW THIS PROJECT IS CHECKED: Done when: show me the command output that proves it works [ASK: how to check].", self.sent())
+        self.assertEqual(json.loads(r.stdout)["after"], AFTER)
+
     def test_rewrite_keeps_unicode_and_newlines(self):
         draft = "請求モジュールの税計算を地域ごとに見直して\nsecond line here please"
         r = self.rewrite(draft, codepage="cp1252")
@@ -82,7 +110,7 @@ class Drafts(unittest.TestCase):
     def test_rewrite_fits_the_60_second_cap_even_with_its_retry(self):
         import advisor
         seen = {}
-        def advise(text, fails, timeout=120, model=None, context=()):
+        def advise(text, fails, timeout=120, model=None, context=(), check=None):
             seen["timeout"] = timeout; return {"after": AFTER}
         with mock.patch.object(advisor, "advise", advise):
             drafts.rewrite(DRAFT, "s1", "/w")

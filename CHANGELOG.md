@@ -8,6 +8,9 @@ All notable changes to coachline. Versions follow [semantic versioning](https://
 
 - **Handoff and Continue**: **Hand off** in the Claude Code pane (or `/coach handoff`) writes a next-session prompt of the thread (goal, decisions, open items, files touched, next step), saves it and copies it. A new session in that folder shows **Continue from <date>** cards whose **Use** fills the box, and a single fresh handoff is the empty box's Tab suggestion. A new session also offers a handoff of your last session there when it had 5+ prompts. Claude writes it through your subscription, redacted; a project in `llm-off.txt` gets a local skeleton.
 
+- **Prove it**: coachline finds the command that proves work done in the project the thread works in (its test, else typecheck, else build). The line under the prompt box shows it (`· check: npm test`) for a draft that doesn't say how to check, **Add the check** in the pane appends it to the draft, and hold rewrite's better prompt carries it. It is never run.
+- **The done check**: after a turn that edited files, said it was done or fixed, and ran no test, build or run command after its last edit, the prompt's card says so and **Ask for proof** fills the box with a prompt that asks for the check's output; in the terminal it is also the Tab suggestion in the empty box, once per turn. The standalone panel shows it too (`v` copies). Nothing is held or sent.
+
 ## 0.18.0 (2026-10-22)
 
 Use and a hint as you type, the Library of prompts that worked, what vague prompts cost you, opt-in hold, a quality meter, and a website.
