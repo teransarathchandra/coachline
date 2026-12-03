@@ -22,14 +22,21 @@ BUILTIN = re.compile(r"^/(add-dir|agents|bug|clear|compact|config|context|cost|d
                      r"terminal-setup|theme|upgrade|usage|vim)(\s|$)", re.I)
 
 _SECRETS = [
+    (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "<private-key>"),
+    (r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@", r"\1<credentials>@"),          # postgres://user:pass@host
     (r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>"),
     (r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<guid>"),
     (r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b", "<jwt>"),
     (r"\b(sk|pk|ghp|gho|ghs|xox[bap]|AKIA)[-_A-Za-z0-9]{16,}", "<key>"),
+    (r"\b(github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})", "<key>"),
+    (r"(?i)\b(authorization)\s*:\s*(?:[A-Za-z]+\s+)?[A-Za-z0-9._~+/=-]{12,}", r"\1: <token>"),
     (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}", "<token>"),
     (r"(?i)\b(password|passwd|pwd|secret|accountkey|sharedaccesskey|api[_-]?key|token)\s*[=:]\s*\S+", "<secret>"),
     (r"(?i)\b\w*_(password|passwd|pwd|secret|token|key)\w*\s*[=:]\s*\S+", "<secret>"),          # DB_PASSWORD=…, GITHUB_TOKEN: …
     (r"(?i)\b(password|passcode|passphrase|pin)\s+(is|was)\s+\S+", "<secret>"),
+    (r"(?i)\b\w*(key|secret|token)\w*\s*[=:]\s*(['\"])[^'\"\s]{8,}\2", "<secret>"),    # STRIPEKEY: 'abcd1234…'
+    (r"(?:/Users|/home)/[^/\s]+(?=/)", "~"),                                                 # the user name in a home path
+    (r"(?i)\b[A-Z]:\\Users\\[^\\\s]+(?=\\)", "~"),
 ]
 
 def redact(t):
@@ -200,6 +207,7 @@ def sync_transcript(session, rows):
     with open(prompts_path(), "a", encoding="utf-8") as f:
         for ms, proj, text in new:
             f.write(json.dumps({"display": text, "pastedContents": {}, "timestamp": ms, "project": proj, "sessionId": session}) + "\n")
+    private(prompts_path())
     return True
 
 def scorable(t):
@@ -420,12 +428,37 @@ def record_outcome(kind, prompt, now=None, key=None):
     append_line(OUTCOMES, line)
     return True
 
+def _ours(path):
+    """True for a path under coachline's state folder: only those files get coachline's modes (never Claude's settings.json)."""
+    try: return os.path.realpath(path).startswith(os.path.realpath(STATE) + os.sep)
+    except (OSError, ValueError): return False
+
+def private(path):
+    """Readable by you only (0600), for coachline's own files; nothing on Windows or outside the state folder. Never raises."""
+    if os.name == "nt" or not _ours(path): return
+    try: os.chmod(path, 0o600)
+    except OSError: pass
+
+def tighten():
+    """The state folder and its folders 0700, its files 0600 (files kept before 0.20 were made with the default umask).
+    Returns how many it changed."""
+    if os.name == "nt" or not os.path.isdir(STATE): return 0
+    n = 0
+    for root, dirs, files in os.walk(STATE):
+        for p, want in [(root, 0o700)] + [(os.path.join(root, f), 0o600) for f in files]:
+            try:
+                st = os.lstat(p)
+                if os.path.islink(p) or (st.st_mode & 0o777) == want: continue
+                os.chmod(p, want); n += 1
+            except OSError: pass
+    return n
+
 def append_line(path, line):
     """Append one line whole while other processes append too. POSIX O_APPEND writes are atomic; Windows seeks then writes, so
     there the first byte is locked around the write (msvcrt.locking retries for up to ~10 s, then raises)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = (line + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600 if _ours(path) else 0o644)
     try:
         if os.name != "nt": os.write(fd, data); return
         import msvcrt
@@ -469,7 +502,7 @@ def _rewrite(path, keep):
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f: f.writelines(kept)
-        if os.path.getsize(path) == size: _replace(tmp, path)
+        if os.path.getsize(path) == size: _replace(tmp, path); private(path)
     except OSError: pass
     finally:
         try: os.remove(tmp)
@@ -488,6 +521,7 @@ def _recent(cut):
 def sweep(now=None):
     """SessionStart housekeeping: delete stale per-tab / per-session files and cut rewrites.jsonl to its newest REWRITES_KEEP lines.
     The shared files (watch.alive, current-session.json, ...) and your settings are never touched. Returns the names removed."""
+    tighten()
     cut = (time.time() if now is None else now) - STALE_DAYS * 86400; gone = []
     def tab_in_use(p):                               # current-session-<tab>.json lives as long as its tab's panel does
         return panel_alive(max_age=STALE_DAYS * 86400, tab=os.path.basename(p)[len("current-session-"):-len(".json")])
@@ -554,7 +588,7 @@ def write_json(path, d, stamp=True, indent=None):
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, indent=indent)
-        _replace(tmp, path)
+        _replace(tmp, path); private(path)
     except BaseException:
         try: os.remove(tmp)
         except OSError: pass
@@ -710,7 +744,7 @@ def _save(key, res):
         if res.get("discovery"): rec["discovery"] = res["discovery"]
     else:
         rec = {"key": key, "error": res.get("error", "failed")}
-    with open(REWRITES, "a", encoding="utf-8") as f: f.write(json.dumps(rec) + "\n")
+    append_line(REWRITES, json.dumps(rec))
 
 def _save_discovery(key, advice, items):
     """Research results for the prompt with this key (maybe another job's: the research queue runs the newest request)."""

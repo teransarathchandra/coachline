@@ -129,6 +129,14 @@ def count_prompts(path):
     return len(gather(36500, 10 ** 9, path)[0])
 
 
+def frontmatter(name, description):
+    """A drafted skill's frontmatter. Both values come from the model: the name is made a slug, the description one line that YAML
+    reads as plain text (quoted when it holds a character YAML would read as syntax), so neither can add a key such as allowed-tools."""
+    slug = re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:64] or "skill"
+    d = " ".join(str(description).split())[:300]
+    if re.search(r"[:#'\"\[\]{}&*!|>%@`]|^[-?,]", d): d = json.dumps(d)
+    return f"---\nname: {slug}\ndescription: {d}\n---\n"
+
 def write_outputs(requests, mistakes, dropped, n_prompts, days):
     os.makedirs(coach.STATE, exist_ok=True)
     today = dt.date.today().isoformat()
@@ -141,7 +149,8 @@ def write_outputs(requests, mistakes, dropped, n_prompts, days):
     for r in requests:
         d = os.path.join(coach.STATE, "drafts", r["name"]); os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8") as f:
-            f.write(f"---\nname: {r['name']}\ndescription: {r['description'] or r['name']}\n---\n{r['steps'] or 'Write the steps here.'}\n")
+            f.write(frontmatter(r["name"], r["description"] or r["name"]) + f"{r['steps'] or 'Write the steps here.'}\n")
+        coach.private(os.path.join(d, "SKILL.md"))
         lines += [f"### {r['name']} - {r['count']} prompts", r["description"], "",
                   *[f"- e.g. `{e}`" for e in r["examples"]], "", f"Draft: `{os.path.join(d, 'SKILL.md')}`  -> install with `--install {r['name']}`", ""]
     if not requests: lines += ["None found (needs 3+ matching prompts).", ""]
@@ -153,6 +162,7 @@ def write_outputs(requests, mistakes, dropped, n_prompts, days):
     if dropped: lines += ["## Dropped as ungrounded", "", *[f"- {d}" for d in dropped], ""]
     path = os.path.join(coach.STATE, f"review-{today}.md")
     with open(path, "w", encoding="utf-8") as f: f.write("\n".join(lines))
+    coach.private(path)
     return path, "\n".join(lines)
 
 def install_skill(slug):
