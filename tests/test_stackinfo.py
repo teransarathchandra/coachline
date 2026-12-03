@@ -119,6 +119,14 @@ class Check(unittest.TestCase):
         self.at("package.json", "{not json"); self.assertIsNone(stackinfo.check(self.d))
         self.at("package.json", "[1, 2]"); self.assertIsNone(stackinfo.check(self.d))
 
+    def test_says_check_needs_a_check_not_a_verb(self):
+        for t in ("fix it until the tests pass", "make sure it builds", "run the tests after", "then npm test", "done when the build passes",
+                  "it must typecheck", "prove it works", "check with pytest"):
+            self.assertTrue(stackinfo.says_check(t, "npm test"), t)
+        for t in ("Build a settings page with tabs", "verify the email on signup", "fix the bug where the form passes empty values",
+                  "add login"):
+            self.assertFalse(stackinfo.says_check(t, "npm test"), t)
+
     def test_check_line(self):
         self.assertEqual(stackinfo.check_line("npm test"), "Done when `npm test` passes: show me its output.")
         self.assertEqual(stackinfo.check_line(None), "Done when: show me the command output that proves it works [ASK: how to check].")

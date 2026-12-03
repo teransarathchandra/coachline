@@ -122,26 +122,31 @@ def project(f, folder):
 
 
 # --- the done check: a turn that edited files and said it is done, with no test, build or run after its last edit ----------------
-CLAIMS = re.compile(r"\b(done|fixed|implemented|finished|resolved|all set|works now|working now|should (?:now )?work(?: now)?)\b", re.I)
-NEGATED = re.compile(r"(\bnot|n't|\bnever|\bno)\s+(?:\w+\s+)?$", re.I)
-RUNS = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?\S*(?:test|build|check|typecheck|tsc|start|dev|lint)\S*"
-                  r"|npx\s+\S+|bunx\s+\S+|(?:pytest|tox|nox|mypy|tsc|jest|vitest|playwright|make|gradlew?|mvn)\b"
-                  r"|python\d*(?:\.\d+)?\s+(?:-[mc]\b|\S+\.py\b)|node\s+\S+|deno\s+(?:test|run)\b|go\s+(?:test|build|run|vet)\b"
-                  r"|cargo\s+(?:test|build|run|check)\b|dotnet\s+(?:test|build|run)\b|claude\s+plugin\s+test\b|\./\S+)", re.I)
+CLAIMS = re.compile(r"\b(done|fixed|implemented|finished|resolved|all set|works now|working now|should (?:now )?work(?: now)?)(?![-\w])", re.I)
+# "not all tests are done", "nothing is done yet", "when you're done": no claim
+NEGATED = re.compile(r"(?:(?:\bnot|n't|\bnever|\bno|\bnothing)\s+(?:\w+\s+){0,3}|\b(?:when|once|after|if)\s+(?:you're|you are|you)\s+)$", re.I)
+PM = r"(?:npm|pnpm|yarn|bun)"
+RUNS = re.compile(r"^(?:" + PM + r"(?:\s+--?\S+(?:\s+(?!(?:run|test)\b)[^-\s]\S*)?)*\s+(?:run\s+)?\S*(?:test|build|check|typecheck|tsc|start|dev|lint)\S*"
+                  r"|npx\s+\S+|bunx\s+\S+|(?:pytest|tox|nox|mypy|tsc|jest|vitest|playwright|make|gradlew?|mvn|rspec|phpunit)\b"
+                  r"|(?:python\d*(?:\.\d+)?|py)\s+(?:-[mc]\b|-(?:\s|$)|\S+\.py\b)|node\s+\S+|deno\s+(?:test|run)\b"
+                  r"|go\s+(?:test|build|run|vet)\b|cargo\s+(?:test|build|run|check)\b|dotnet\s+(?:test|build|run)\b"
+                  r"|(?:swift|flutter|dart)\s+test\b|claude\s+plugin\s+test\b|(?:ba|z)?sh\s+\S+\.sh\b|\./\S+)", re.I)
 PREFIX = re.compile(r"^(?:\w+=\S*\s+|time\s+|sudo\s+|env\s+)+")
+# a runner's runner: what follows is the command that ran ("uv run pytest", "pnpm exec vitest", "bundle exec rspec")
+WRAPPER = re.compile(r"^(?:(?:uv|poetry|pipenv|pdm|hatch|rye)\s+run|bundle\s+exec|" + PM + r"\s+(?:exec|dlx|x))\s+", re.I)
 DOCS = (".md", ".mdx", ".txt", ".rst")
 
 
 def claims(answer):
     """Whether an answer says the work is done or fixed (English only; "isn't fixed" and "not done yet" do not)."""
-    return any(not NEGATED.search(answer[max(0, m.start() - 24):m.start()]) for m in CLAIMS.finditer(answer or ""))
+    return any(not NEGATED.search(answer[max(0, m.start() - 48):m.start()]) for m in CLAIMS.finditer(answer or ""))
 
 
 def ran(command, check=None):
     """Whether a shell command ran a test, a build or the work itself: a known runner at the start of any of its steps, or the
     project's own check anywhere in it."""
     if check and check in command: return True
-    return any(RUNS.match(PREFIX.sub("", seg.strip())) for seg in re.split(r"&&|\|\||[;|\n]", command))
+    return any(RUNS.match(WRAPPER.sub("", PREFIX.sub("", seg.strip()))) for seg in re.split(r"&&|\|\||[;|\n]", command))
 
 
 def _counts(path):

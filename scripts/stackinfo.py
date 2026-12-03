@@ -210,7 +210,10 @@ def check(root):
     return None
 
 
-SAYS_CHECK = re.compile(r"\b(tests? pass|passes|passing|builds?|typecheck|pytest|verify|prove)\b", re.I)
+# a check, not a verb: "until the tests pass", "make sure it builds", "run the tests" ("build a page", "verify the email" are not)
+SAYS_CHECK = re.compile(r"\b(?:tests?\s+(?:all\s+)?pass\w*|until\b[^.\n]{0,40}\bpass(?:es)?\b|run\s+(?:the\s+|all\s+)?tests?"
+                        r"|build\s+(?:passes|succeeds|is\s+green)|it\s+(?:still\s+)?builds|type-?checks?|pytest|prove\s+it"
+                        r"|show\s+me\s+(?:its|the)\s+output|done\s+when)\b", re.I)
 
 
 def says_check(text, cmd=None):

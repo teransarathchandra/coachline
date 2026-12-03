@@ -163,15 +163,21 @@ class Proof(Base):
         for t in ("Done.", "Fixed the redirect.", "I implemented the export.", "It works now.", "The page is working now.",
                   "That should work now.", "All set.", "Resolved: the cache is cleared.", "Finished the migration."):
             self.assertTrue(turns.claims(t), t)
-        for t in ("This is not done yet.", "The redirect isn't fixed.", "I couldn't find the cause.", "Here is the plan."):
+        self.assertTrue(turns.claims("I couldn't run the tests, but the fix is done."))
+        for t in ("This is not done yet.", "The redirect isn't fixed.", "I couldn't find the cause.", "Here is the plan.",
+                  "Nothing is done yet.", "Not all tests are done.", "This is not yet fully done.", "When you're done, run it.",
+                  "Once you are done, restart it.", "Fixed-step lane added."):
             self.assertFalse(turns.claims(t), t)
 
     def test_runs(self):
         for c in ("npm test", "pnpm run build", "yarn typecheck", "npx tsc --noEmit", "pytest", "python3 -m unittest discover -s tests",
                   "go test ./...", "cargo build", "make", "claude plugin test .", "python3 scripts/pane.py --json", "node dist/cli.js",
-                  "cd web && npm test", "FOO=1 npm run test:unit", "./run_tests.sh"):
+                  "cd web && npm test", "FOO=1 npm run test:unit", "./run_tests.sh",
+                  "bash scripts/verify.sh --all", "sh scripts/test.sh", "pnpm exec vitest run tests/tokens.test.ts",
+                  "pnpm --filter web test", "npm --prefix web test", "uv run pytest", "poetry run pytest -q", "bundle exec rspec",
+                  "swift test", "flutter test", "py -m pytest", "python3 - <<'EOF'\nimport x\nEOF", "dart test", "phpunit"):
             self.assertTrue(turns.ran(c), c)
-        for c in ("ls", "cat a.py", "git status", "grep -n make x.py", "echo npm test"):
+        for c in ("ls", "cat a.py", "git status", "grep -n make x.py", "echo npm test", "npm i", "pnpm add vitest", "npm install"):
             self.assertFalse(turns.ran(c), c)
         self.assertTrue(turns.ran("just verify", "just verify"))           # the project's own check, whatever it is
 
