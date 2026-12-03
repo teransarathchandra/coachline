@@ -1413,3 +1413,49 @@ test('a second Hand off while one is writing starts no second handoff', async ($
   expect(w.ran.filter(a => a.includes('--handoff')).length).toBe(1)
   await ui.unmount()
 })
+
+// 0.19 Prove it: the project's check under the box and in the pane's Add the check
+test('a draft that does not say how to check shows the project\'s check under the box; --score names the session', async ($, on) => {
+  const w = hinting(on, { score: () => ({ meter: '▰▱▱▱▱', hint: null, words: 4, hold: false, mode: 'off', check: 'npm test' }) })
+  await $.session.start(START)
+  await draw($)
+  await w.clock.advance(600)
+  await draw($)
+  expect(w.tails.at(-1)).toBe('· ▰▱▱▱▱  · check: npm test')
+  expect(w.runs.find(a => a.includes('--score'))?.slice(-5)).toEqual(['--score', '--session', 's1', '--project', '/w'])
+})
+
+const CHECK = { command: 'npm test', line: 'Done when `npm test` passes: show me its output.' }
+for (const [box, filled] of [['fix the parser', `fix the parser\n\n${CHECK.line}`], ['', CHECK.line]] as const) {
+  test(`Add the check appends the project's check to the draft${box ? '' : ' (an empty box: the line alone)'}`, async ($, on) => {
+    const w = handoffWorld(on, STATE({ entries: [ENTRY], check: CHECK }), { out: MADE }, box)
+    await $.session.start(START)
+    await settle()
+    const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+    await ui.press({ key: 'addcheck' })
+    await settle()
+    expect(w.fills).toEqual([filled])
+    await ui.unmount()
+  })
+}
+
+test('Add the check does not add it twice', async ($, on) => {
+  const w = handoffWorld(on, STATE({ entries: [ENTRY], check: CHECK }), { out: MADE }, `fix the parser\n\n${CHECK.line}`)
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  await ui.press({ key: 'addcheck' })
+  await settle()
+  expect(w.fills).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /the check is already in your prompt/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('no check known: no Add the check', async ($, on) => {
+  handoffWorld(on, STATE({ entries: [ENTRY] }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  expect(await ui.find({ type: 'Button', key: 'addcheck' }).catch(() => undefined)).toBeUndefined()
+  await ui.unmount()
+})

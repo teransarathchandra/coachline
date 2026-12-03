@@ -33,6 +33,8 @@ export type PaneState = {
     suggest: string | null
     offer: { session: string; date: string; prompts: number } | null
   } | null
+  // the command that proves work here is done (null: none known) and the sentence a prompt carries for it
+  check?: { command: string | null; line: string } | null
 }
 
 declare module 'claude-code' {
