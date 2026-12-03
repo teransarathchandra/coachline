@@ -291,6 +291,8 @@ test('Use and Copy of an analysis are counted for /coach doctor (the key only)',
   base(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.copy', () => ({ value: { isCopied: true } }))
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', () => ({ isFilled: true }))
   const ran: string[][] = []
   on('process.run', ($, e) => {
     ran.push([...e.argv])
