@@ -139,6 +139,13 @@ class Log(WatchBase):
             coach.sweep()
         self.assertEqual([d["key"] for d in self.lines()], ["b", "c"])
 
+    def test_a_broken_byte_in_the_log_breaks_nothing(self):    # review: UnicodeDecodeError on every refresh, sweep aborted
+        os.makedirs(coach.STATE, exist_ok=True)
+        with open(coach.gate_path(), "wb") as f: f.write(b'{"v": 1, "key": "\xff"}\n')
+        self.assertTrue(coach.log_decision("k2", True, "vague"))
+        self.assertEqual(coach.gate_stats(now=NOW)["prompts"], 0)
+        coach.sweep()
+
     def test_forget_all_removes_log(self):
         coach.log_decision("k", True, "vague"); coach.forget("all")
         self.assertFalse(os.path.exists(coach.gate_path()))

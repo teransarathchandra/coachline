@@ -20,7 +20,10 @@ class Redaction(unittest.TestCase):
         ("npm_abcdefghijklmnopqrstuvwxyz0123456789", "abcdefghijklmnopqrstuvwxyz0123456789"),
         ("Authorization: token abcdef0123456789abcdef", "abcdef0123456789abcdef"),
         ('stripe_key = "abcd1234efgh5678"', "abcd1234efgh5678"),
-        ("STRIPEKEY: 'abcd1234efgh5678'", "abcd1234efgh5678"),
+        ("STRIPE_KEY: 'abcd1234efgh5678'", "abcd1234efgh5678"),
+        ("apiKey: 'sk3jd8sk2kd9'", "sk3jd8sk2kd9"),
+        ("redis://:hunter2@localhost:6379", "hunter2"),
+        ("REDIS_URL=redis://:hunter2@localhost:6379", "hunter2"),
     ]
 
     def test_redacts_new_formats(self):
@@ -35,6 +38,16 @@ class Redaction(unittest.TestCase):
     def test_leaves_prose(self):
         for t in ("the key points are clear", "the token budget is 2000", "see https://example.com/a:b", "a user:pass pair in the docs",
                   "Users/alice is a folder name", "the private key is in the vault", "set the key = value pair"):
+            self.assertEqual(coach.redact(t), t)
+
+    def test_paths_and_urls_keep_their_home_folders(self):     # review: the home-path rule matched mid-path
+        for t in ("src/pages/home/components/Hero.tsx", "app/home/dashboard/page.tsx", "GET /api/Users/42/orders",
+                  "https://example.com/home/guide/setup", "see ./home/x/y"):
+            self.assertEqual(coach.redact(t), t)
+
+    def test_code_with_key_in_a_name_survives(self):             # review: keyframes, sortKey, tokenizer… were <secret>
+        for t in ("keyframes: 'fadeInOut'", 'sortKey: "createdAt"', "tokenizer: 'wordpiece'", "primaryKey: 'user_id_x'",
+                  "monkey = 'bananas12'", "const theme = { keyframes: 'fadeInOut' }; fix the animation"):
             self.assertEqual(coach.redact(t), t)
 
 

@@ -152,8 +152,13 @@ def scope(folder):
     the Library draws on every project's saved prompts, since 0.20. Before, a session at home saw only the prompts saved at home."""
     if not folder: return None
     try:
-        if os.path.realpath(folder) == os.path.realpath(os.path.expanduser("~")): return None
-        return folder if any(os.path.exists(os.path.join(folder, m)) for m in MARKS) else None
+        home = os.path.realpath(os.path.expanduser("~")); d = os.path.realpath(folder)
+        if d == home: return None
+        if any(os.path.exists(os.path.join(d, m)) for m in MARKS): return folder
+        while os.path.dirname(d) not in (d, home):                  # a repo's subfolder (docs/, a package) is that repo's
+            d = os.path.dirname(d)
+            if os.path.exists(os.path.join(d, ".git")): return folder
+        return None
     except (OSError, ValueError): return None
 
 

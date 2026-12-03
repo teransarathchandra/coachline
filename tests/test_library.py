@@ -235,6 +235,8 @@ class Home(Base):
         self.assertEqual(library.scope(self.proj), self.proj)
         git = os.path.join(self.tmp.name, "repo"); os.makedirs(os.path.join(git, ".git"))
         self.assertEqual(library.scope(git), git)
+        docs = os.path.join(git, "docs"); os.makedirs(docs)                  # review: a repo's subfolder is that project, not home
+        self.assertEqual(library.scope(docs), docs)
 
     def test_match_outside_a_project(self):
         self.assertIsNotNone(library.match(GOOD.replace("25", "50"), library.scope(self.home)))

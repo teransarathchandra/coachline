@@ -820,7 +820,7 @@ def autopilot(st, ui, io=None, now=None):
     new = st["entries"][-1] if st["entries"] else None
     if new and not new["off"] and new.get("why"):                # the gate's verdict on the newest prompt, logged once (keys only)
         try: coach.log_decision(new["key"], new["advisable"], new["why"], now)
-        except OSError: pass
+        except (OSError, ValueError): pass
     ui["pending"] = {k: t for k, t in ui["pending"].items() if now - t < PENDING_SECONDS}
     if not ui["pending"]:                                        # one analysis at a time keeps your usage predictable
         todo = [e for e in st["entries"][-5:] if e["advisable"] and not e["off"] and not e["advice"] and not e["error"] and e["key"] not in ui["tried"]]

@@ -23,7 +23,7 @@ BUILTIN = re.compile(r"^/(add-dir|agents|bug|clear|compact|config|context|cost|d
 
 _SECRETS = [
     (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "<private-key>"),
-    (r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@", r"\1<credentials>@"),          # postgres://user:pass@host
+    (r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]*:[^\s/@]+@", r"\1<credentials>@"),          # postgres://user:pass@host
     (r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>"),
     (r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<guid>"),
     (r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b", "<jwt>"),
@@ -34,9 +34,10 @@ _SECRETS = [
     (r"(?i)\b(password|passwd|pwd|secret|accountkey|sharedaccesskey|api[_-]?key|token)\s*[=:]\s*\S+", "<secret>"),
     (r"(?i)\b\w*_(password|passwd|pwd|secret|token|key)\w*\s*[=:]\s*\S+", "<secret>"),          # DB_PASSWORD=…, GITHUB_TOKEN: …
     (r"(?i)\b(password|passcode|passphrase|pin)\s+(is|was)\s+\S+", "<secret>"),
-    (r"(?i)\b\w*(key|secret|token)\w*\s*[=:]\s*(['\"])[^'\"\s]{8,}\2", "<secret>"),    # STRIPEKEY: 'abcd1234…'
-    (r"(?:/Users|/home)/[^/\s]+(?=/)", "~"),                                                 # the user name in a home path
-    (r"(?i)\b[A-Z]:\\Users\\[^\\\s]+(?=\\)", "~"),
+    (r"\b(?:[A-Za-z0-9]*[_-]|[a-z0-9]+(?=[A-Z]))?(?:[Kk]ey|KEY|[Ss]ecret|SECRET|[Tt]oken|TOKEN)\s*[=:]\s*(['\"])"
+     r"(?=[^'\"\s]*\d)(?=[^'\"\s]*[A-Za-z])[^'\"\s]{8,}\1", "<secret>"),          # apiKey: 'sk3j…', STRIPE_KEY: "…"; never keyframes: 'x'
+    (r"(?<![\w.:/~-])(?:/Users|/home)/[^/\s]+(?=/)", "~"),                                                 # the user name in a home path
+    (r"(?i)(?<![\w\\])[A-Z]:\\Users\\[^\\\s]+(?=\\)", "~"),
 ]
 
 def redact(t):
@@ -385,10 +386,20 @@ GATE_REASONS = ("complaint", "command", "reply", "paste", "vague", "clear")
 GATE_T = 0.85  # the vagueness score from which a prompt is analysed: with GATE_RULES, 31% of the author's typed prompts over 30 days
 GATE_RULES = ("no-vague", "dont-touch", "rejection-loop")   # need Claude: what 'good' means, what must not change, why the last try
                                                             # missed. done-when and evidence have their fix on the card already
-COMPLAINT = re.compile(r"\b(still|again|broken|wrong|not working|(does|is|are|did|do)n'?t work(ing)?|fail(s|ed|ing))\b", re.I)
+COMPLAINT = re.compile(r"\b(still|again|broken|wrong|not working|(does|is|are|did|do)n['\u2019]?t work(ing)?|fail(s|ed|ing))\b", re.I)
 REPLY = re.compile(r"^(y|yes|yep|yeah|no|nope|ok|okay|sure|fine|continue|go( ahead| on)?|do it|proceed|ship it|lgtm|thanks|thank you|"
                    r"(sounds|looks) good|approved?|perfect|great|next|merge( it)?|commit( it)?|push( it)?)\b[\w\s,.!']{0,30}$", re.I)
 BARE_COMMAND = re.compile(r"^/[\w:.-]+$")
+
+ENGLISH = re.compile(r"\b(the|a|an|to|in|of|for|and|or|it|this|that|is|with|on|from|so|my|me|please|add|fix|make|use|write|run|check)\b", re.I)
+
+def unreadable(b):
+    """True for a prompt the English-only signals cannot judge: mostly letters outside ASCII (Japanese, Chinese, Korean, Cyrillic…),
+    or four words or more with none of the commonest English ones (Spanish, German…)."""
+    letters = [c for c in b if c.isalpha()]
+    if not letters: return False
+    if sum(not c.isascii() for c in letters) > 0.3 * len(letters): return True
+    return len(b.split()) >= 4 and not ENGLISH.search(b)
 
 def gate(text, fails):
     """(analyse, reason) for one prompt; first match wins. Never sends anything: the autopilot reads it."""
@@ -398,6 +409,7 @@ def gate(text, fails):
     if REPLY.match(b) and not is_correction(b) and len(b.split()) <= 6: return False, "reply"
     if PASTE.search(t) and len(b.split()) < 3: return False, "paste"
     if any(f in GATE_RULES for f in fails) or vagueness(t) >= GATE_T: return True, "vague"
+    if unreadable(b): return True, "vague"              # its signal words are English: a prompt it cannot read is never 'clear'
     return False, "clear"
 
 def gate_verdict(text, fails):
@@ -418,7 +430,7 @@ def gate_path():
 
 def _gate_lines():
     try:
-        with open(gate_path(), encoding="utf-8") as f: lines = f.readlines()
+        with open(gate_path(), encoding="utf-8", errors="replace") as f: lines = f.readlines()
     except OSError: return []
     out = []
     for l in lines:
@@ -431,7 +443,7 @@ def log_decision(key, analyse, reason, now=None):
     """The gate's verdict on one prompt, once per prompt. False when it was logged already. Read as text, not parsed: the autopilot
     calls this on every refresh, and a key search over a few hundred KB costs well under a millisecond."""
     try:
-        with open(gate_path(), encoding="utf-8") as f:
+        with open(gate_path(), encoding="utf-8", errors="replace") as f:
             if f'"key": {json.dumps(key)}, "event": "' in f.read(): return False
     except OSError: pass
     append_line(gate_path(), json.dumps({"v": 1, "ts": time.time() if now is None else now, "key": key,
@@ -597,7 +609,7 @@ def _rewrite(path, keep):
     """Rewrite a line log with keep(lines) -> lines, unless a line was appended meanwhile (then next time). Never raises."""
     try:
         size = os.path.getsize(path)
-        with open(path, encoding="utf-8") as f: lines = f.readlines()
+        with open(path, encoding="utf-8", errors="replace") as f: lines = f.readlines()
     except OSError: return
     kept = keep(lines)
     if kept == lines: return

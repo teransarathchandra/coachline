@@ -37,3 +37,7 @@
 {"text": "https://github.com/acme/widget/issues/42 summarise this issue", "reason": "clear"}
 {"text": "Open PR #61 and check whether the CHANGELOG entry matches the diff", "reason": "clear"}
 {"text": "handle this carefully and make it good for all the customers we have, newer one", "reason": "vague"}
+{"text": "the signup form doesn’t work when I click submit on mobile", "reason": "complaint"}
+{"text": "このページをもっと良くしてください", "reason": "vague"}
+{"text": "esto sigue sin funcionar después del último cambio en el login", "reason": "vague"}
+{"text": "ログインがまだ動かない、前回の修正のあとも同じエラーが出る", "reason": "vague"}
