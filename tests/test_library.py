@@ -161,7 +161,7 @@ class Library(Base):
         self.worked(GOOD)
         self.assertEqual(pane.score(self.NEAR, project=self.proj)["match"]["text"], GOOD)
         self.assertIsNone(pane.score(OTHER, project=self.proj)["match"])
-        self.assertIsNone(pane.score(self.NEAR)["match"])
+        self.assertEqual(pane.score(self.NEAR)["match"]["text"], GOOD)                     # no project: every project's (0.20)
         env = {**os.environ, "CLAUDE_CONFIG_DIR": self.tmp.name}
         r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "pane.py"), "--score", "--project", self.proj],
                            input=self.NEAR.encode(), capture_output=True, env=env)
@@ -173,7 +173,9 @@ class Library(Base):
         with mock.patch.object(coach, "HIST", os.path.join(self.tmp.name, "history.jsonl")):
             st = pane.tick("s1", width=80, project=self.proj)
             self.assertEqual([(e["text"], e["uses"]) for e in st["library"]], [(GOOD, 0)])
-            self.assertEqual(pane.tick("s1", width=80, project=os.path.join(self.tmp.name, "elsewhere"))["library"], [])
+            other = os.path.join(self.tmp.name, "other"); os.makedirs(os.path.join(other, ".git"))
+            self.assertEqual(pane.tick("s1", width=80, project=other)["library"], [])                      # another project: its own only
+            self.assertEqual(len(pane.tick("s1", width=80, project=os.path.join(self.tmp.name, "elsewhere"))["library"]), 1)   # no project: all
 
     def test_pane_library_used_and_forget(self):
         self.worked(GOOD); i = library.entries()[0]["id"]
@@ -215,6 +217,40 @@ class Library(Base):
             pane("--outcome", "next", stdin=json.dumps({"prev": GOOD, "text": t, "project": self.proj}))
         with open(os.path.join(self.tmp.name, "coach", "library.json"), encoding="utf-8") as f:
             self.assertEqual([e["text"] for e in json.load(f)["items"]], [GOOD])
+
+
+class Home(Base):
+    """A folder that is not a project (the home folder: no git, no manifest) draws on every project's saved prompts."""
+    worked = Library.worked
+
+    def setUp(self):
+        super().setUp()
+        self.proj = os.path.join(self.tmp.name, "shop"); os.makedirs(self.proj)
+        with open(os.path.join(self.proj, "package.json"), "w") as f: json.dump({"dependencies": {"react": "^19.0.0"}}, f)
+        self.home = os.path.join(self.tmp.name, "home"); os.makedirs(self.home)
+        self.worked(GOOD)
+
+    def test_scope(self):
+        self.assertIsNone(library.scope(self.home)); self.assertIsNone(library.scope(None)); self.assertIsNone(library.scope(""))
+        self.assertEqual(library.scope(self.proj), self.proj)
+        git = os.path.join(self.tmp.name, "repo"); os.makedirs(os.path.join(git, ".git"))
+        self.assertEqual(library.scope(git), git)
+
+    def test_match_outside_a_project(self):
+        self.assertIsNotNone(library.match(GOOD.replace("25", "50"), library.scope(self.home)))
+
+    def test_entries_outside_a_project_list_every_project(self):
+        self.assertEqual([e["text"] for e in library.entries(library.scope(self.home))], [GOOD])
+
+    def test_outside_a_project_skips_llm_off_projects(self):
+        with open(coach.OFF, "w") as f: f.write("shop\n")
+        self.assertIsNone(library.match(GOOD.replace("25", "50"), None))
+        self.assertEqual(library.entries(None), [])
+
+    def test_outside_a_project_skips_items_turned_off(self):
+        i = library.entries(None)[0]["id"]
+        library._edit(i, lambda lib, e: e.update(off=True))
+        self.assertIsNone(library.match(GOOD.replace("25", "50"), None))
 
 
 if __name__ == "__main__":

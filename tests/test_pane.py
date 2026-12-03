@@ -54,6 +54,13 @@ class Tick(unittest.TestCase):
         self.assertEqual(head[:3], ["prompt", "head", "Your prompt"])
         self.assertRegex(head[3], "[▰▱]{5}$")
 
+    def test_the_library_outside_a_project_lists_every_project(self):
+        history(self.cfg, [("s1", "p", SOLID)])
+        home = os.path.join(self.cfg, "home"); os.makedirs(home)
+        coach.write_json(os.path.join(coach.STATE, "library.json"), {"items": [{"id": "a1", "text": "add pagination to the orders table",
+                         "project": "/elsewhere/shop", "stack": ["react"], "ts": 1, "uses": 0, "off": False}]})
+        self.assertEqual([e["id"] for e in pane.tick("s1", width=80, io=self.io, project=home)["library"]], ["a1"])
+
     def score(self, draft):
         """pane.py --score, the draft on stdin as the pane module sends it."""
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}     # as the pane module runs it

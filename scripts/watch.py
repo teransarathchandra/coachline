@@ -245,7 +245,7 @@ def build(path, session=None, notice=True, folder=None):
     st["research_paused"] = discover.paused_until() if st["ai"] else None
     st["insights"] = insights(st["entries"], rows, L)
     st["evidence"] = coach.evidence_line(rows)
-    st["library"] = library.entries(here)[:50] if here else []
+    st["library"] = library.entries(library.scope(here))[:50]
     st["notice"] = coach.notice(cur) if notice and cur else None
     return st
 
