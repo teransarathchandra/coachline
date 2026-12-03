@@ -261,7 +261,7 @@ def entry_for(ts, proj, text, gap, rec, mem, key):
     return {"ts": ts, "key": key, "text": tidy(coach.redact(text))[:2000], "fails": fails,
             "fixes": [f"{n}: {coach.FIX[n]}" for n in fails], "advice": adv, "after": after + ("\n\n" + refs if refs else ""),
             "refs": bool(refs), "items": items, "disc": discover.lines(items, 200, numbered=True),
-            "error": None if adv else rec.get("error"), "off": coach.llm_off(proj), "advisable": coach.advisable(text, fails)}
+            "error": None if adv else rec.get("error"), "off": coach.llm_off(proj), **dict(zip(("advisable", "why"), coach.gate_verdict(text, fails)))}
 
 
 def signature(st):
@@ -286,6 +286,7 @@ def status(e, st, ui):
     if time.time() - ui["pending"].get(e["key"], 0) < PENDING_SECONDS: return ("pending",) + GLYPHS["pending"] + ("analysing",)
     if e["key"] in ui["tried"]: return ("error",) + GLYPHS["error"] + ("no answer yet, press e to retry",)    # started, never finished
     if st["ai"] and e["advisable"] and any(x is e for x in st["entries"][-5:]): return ("pending",) + GLYPHS["pending"] + ("queued for analysis",)
+    if st["ai"] and not e["advisable"] and e.get("why"): return ("local" if e["fails"] else "quiet",) + GLYPHS["local" if e["fails"] else "quiet"] + (f"skipped: {e['why']}",)
     if e["fails"]: return ("local",) + GLYPHS["local"] + ("can be improved",)
     return ("quiet",) + GLYPHS["quiet"] + ("nothing to add",)
 
@@ -775,7 +776,10 @@ def handle(ui, st, key, io=None):
         elif not e["after"]: ui["msg"] = "no enhanced prompt yet: press e to have Claude write one for this prompt"
         else:
             m = io.copy(e["after"])
-            if m: ui["copied"][e["key"]] = time.time()
+            if m:
+                ui["copied"][e["key"]] = time.time()
+                try: coach.log_acted(e["key"], "copy")
+                except OSError: pass
             ui["msg_kind"] = "ok" if m else "bad"
             ui["msg"] = f"copied the enhanced prompt ({len(e['after'])} characters) via {m}" if m else "no clipboard available here: press Enter and select the text"
         return False
@@ -813,6 +817,10 @@ def autopilot(st, ui, io=None, now=None):
     review of your whole history when it is due. Returns what it started (for tests)."""
     io = io or IO; now = time.time() if now is None else now; acts = []
     if not st["ai"]: return acts
+    new = st["entries"][-1] if st["entries"] else None
+    if new and not new["off"] and new.get("why"):                # the gate's verdict on the newest prompt, logged once (keys only)
+        try: coach.log_decision(new["key"], new["advisable"], new["why"], now)
+        except OSError: pass
     ui["pending"] = {k: t for k, t in ui["pending"].items() if now - t < PENDING_SECONDS}
     if not ui["pending"]:                                        # one analysis at a time keeps your usage predictable
         todo = [e for e in st["entries"][-5:] if e["advisable"] and not e["off"] and not e["advice"] and not e["error"] and e["key"] not in ui["tried"]]

@@ -175,8 +175,13 @@ def main(argv):
     ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
     ap.add_argument("--proof", action="store_true", help="the done check of --session's last turn as JSON (or null); the turn.complete "
                     "event's {answer, aborted} on stdin, else read from the transcript")
+    ap.add_argument("--acted", nargs=2, metavar=("KEY", "use|copy"), help="the pane's Use or Copy of a prompt's analysis (counted in /coach doctor)")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
+    if a.acted:
+        key, event = a.acted
+        if event not in coach.ACTED: print("event must be use or copy", file=sys.stderr); return 2
+        coach.log_acted(key, event); return 0
     if a.library:
         what, i = a.library
         if what not in ("used", "forget"): print("usage: pane.py --library used|forget ID", file=sys.stderr); return 2

@@ -287,6 +287,27 @@ test('Hide, I use this and Look again call pane.py with the item and the prompt'
   expect(ran.find(a => a.includes('--research'))?.slice(-4)).toEqual(['--research', 'k1', '--session', 's1'])
 })
 
+test('Use and Copy of an analysis are counted for /coach doctor (the key only)', async ($, on) => {
+  base(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  const ran: string[][] = []
+  on('process.run', ($, e) => {
+    ran.push([...e.argv])
+    if (e.argv.includes('--version')) return RESULT('Python 3.13.0')
+    return RESULT(e.argv.includes('--acted') ? '' : STATE({ entries: [CARD] }))
+  })
+  await $.session.start(START)
+  await settle()
+  await $.prompt.submit(SUBMIT)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  await ui.press({ key: 'copy' })
+  await ui.press({ key: 'use' })
+  await settle()
+  expect(ran.filter(a => a.includes('--acted')).map(a => a.slice(-3))).toEqual([['--acted', 'k1', 'copy'], ['--acted', 'k1', 'use']])
+})
+
 test('Look again is not offered while web research is off', async ($, on) => {
   base(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -656,8 +677,8 @@ test('every button does the same on every surface', async ($, on) => {
       await ui.unmount()
     }
   }
-  expect(did.terminal).toContain(`first prompt copy: copied ${CARD.after.length} characters here`)
-  expect(did.terminal).toContain(`first prompt use: filled ${CARD.after.length} characters`)
+  expect(did.terminal).toContain(`first prompt copy: --acted k1 copy, copied ${CARD.after.length} characters here`)
+  expect(did.terminal).toContain(`first prompt use: --acted k1 use, filled ${CARD.after.length} characters`)
   expect(did.terminal).toContain('second prompt analyse: --enhance k1 --session s1')
   expect(did.terminal).toContain('patterns skill: --install tidy-hero')
   expect(did.desktop).toEqual(did.terminal)
