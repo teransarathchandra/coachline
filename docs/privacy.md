@@ -8,7 +8,7 @@ Analysis and web research are **on by default**. The panel says so in your first
 
 | When | What is sent |
 |---|---|
-| Each prompt of the current thread | The prompt with emails, keys, tokens and secrets removed, plus up to five earlier prompts of the same conversation as context |
+| A prompt of the current thread that lacks something (see [Usage](usage.md)) | The prompt with emails, keys, tokens, private keys, passwords in URLs, other secrets and the user name in home paths removed, plus up to five earlier prompts of the same conversation as context |
 | First run, then about every 2 days | Up to 90 days of redacted history for the pattern analysis, with project names replaced by `P1`, `P2`, … |
 | Once per new task (web research) | A short generic task topic, your project's framework names and major versions, and the names of your installed skills |
 
@@ -29,6 +29,10 @@ Never sent:
 ## What stays on your machine
 
 Everything coachline keeps is in `~/.claude/coach/`, including `suggestions.json` (what you hid or marked as used). `/coach doctor` says how much that is; `/coach forget all` deletes it, keeping only your settings and `llm-off.txt`, so a project you kept private stays private. Files of tabs and sessions untouched for 7 days are removed at session start, and the log of analyses keeps its newest 5,000.
+
+Its files are readable by you only (`0600`, the folder `0700`) on macOS and Linux; files from older versions are tightened at session start.
+
+`gate.jsonl` records which prompts were analysed or skipped and why, and when you used or copied an analysis: a key made of the time and a hash of the prompt, a one-word reason, never the text. It feeds `/coach doctor`'s numbers, keeps its newest 5,000 lines, and `/coach forget all` deletes it.
 
 `outcomes.jsonl` records a turn you interrupted or a prompt your next one corrected: when, which, how vague, and up to four words from the start of the prompt (a short prompt can be all of it), with known secret patterns such as keys, tokens and `PASSWORD=` values redacted. It stays on your machine, is kept 90 days, and `/coach forget outcomes` deletes it.
 
