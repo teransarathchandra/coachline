@@ -83,7 +83,7 @@ LIBRARY_SHOWN = 50
 
 def tick(session, width=80, io=None, now=None, project=None):
     work = coach.auto_open_on()                         # auto-open off: the pane never shows, so nothing is sent and no notice used up
-    st = watch.build(coach.HIST, session=session, notice=work)
+    st = watch.build(coach.HIST, session=session, notice=work, folder=project)
     ui = load_ui(session)
     if work and not standalone_shows(session) and take_lock(session):
         try:
@@ -116,7 +116,8 @@ def tick(session, width=80, io=None, now=None, project=None):
     import turns
     cmd = stackinfo.check(turns.project(turns.facts(session), project))
     check = {"command": cmd, "line": stackinfo.check_line(cmd)}
-    return {"ai": st["ai"], "hold": hold_for(project), "check": check, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
+    proof = st["entries"][-1].get("proof") if st["entries"] else None
+    return {"ai": st["ai"], "hold": hold_for(project), "check": check, "proof": proof, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
 
@@ -166,6 +167,8 @@ def main(argv):
     ap.add_argument("--handoff", action="store_true", help="write a next-session prompt of --session (default: this folder's newest "
                     "session) and print it as JSON; --copy also puts it on the clipboard")
     ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
+    ap.add_argument("--proof", action="store_true", help="the done check of --session's last turn as JSON (or null); the turn.complete "
+                    "event's {answer, aborted} on stdin, else read from the transcript")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
     if a.library:
@@ -188,6 +191,13 @@ def main(argv):
                         library.followup(str(d.get("text", "")), prev=str(d.get("prev", "")), project=d.get("project"))
         except (ValueError, OSError): pass                    # evidence is a bonus: never fail the pane over it
         return 0
+    if a.proof:
+        import turns
+        try: ev = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        except ValueError: ev = None
+        if not isinstance(ev, dict) or not a.session: sys.stdout.write("null"); return 0
+        answer = ev.get("answer") if isinstance(ev.get("answer"), str) else None
+        sys.stdout.write(json.dumps(turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted"))))); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()

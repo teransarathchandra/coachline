@@ -5,7 +5,7 @@ The transcript (~/.claude/projects/*/<session>.jsonl) is not a public format: an
 features go quiet rather than break. Facts are cached per session in turns-<session>.json (coach.SWEPT), keyed by the transcript's
 size and modification time, so it is read once per change; turns.cached() never reads the transcript at all.
 """
-import glob, json, os
+import glob, json, os, re
 
 import coach, stackinfo
 
@@ -119,3 +119,55 @@ def project(f, folder):
     """The project the thread works in: the one holding most of its edited files, else the nearest marked folder at or above the
     session folder (below home), else None."""
     return stackinfo.root_of((f or {}).get("files") or []) or (stackinfo.root_of([os.path.join(folder, "_")], scratch=True) if folder else None)
+
+
+# --- the done check: a turn that edited files and said it is done, with no test, build or run after its last edit ----------------
+CLAIMS = re.compile(r"\b(done|fixed|implemented|finished|resolved|all set|works now|working now|should (?:now )?work(?: now)?)\b", re.I)
+NEGATED = re.compile(r"(\bnot|n't|\bnever|\bno)\s+(?:\w+\s+)?$", re.I)
+RUNS = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?\S*(?:test|build|check|typecheck|tsc|start|dev|lint)\S*"
+                  r"|npx\s+\S+|bunx\s+\S+|(?:pytest|tox|nox|mypy|tsc|jest|vitest|playwright|make|gradlew?|mvn)\b"
+                  r"|python\d*(?:\.\d+)?\s+(?:-[mc]\b|\S+\.py\b)|node\s+\S+|deno\s+(?:test|run)\b|go\s+(?:test|build|run|vet)\b"
+                  r"|cargo\s+(?:test|build|run|check)\b|dotnet\s+(?:test|build|run)\b|claude\s+plugin\s+test\b|\./\S+)", re.I)
+PREFIX = re.compile(r"^(?:\w+=\S*\s+|time\s+|sudo\s+|env\s+)+")
+DOCS = (".md", ".mdx", ".txt", ".rst")
+
+
+def claims(answer):
+    """Whether an answer says the work is done or fixed (English only; "isn't fixed" and "not done yet" do not)."""
+    return any(not NEGATED.search(answer[max(0, m.start() - 24):m.start()]) for m in CLAIMS.finditer(answer or ""))
+
+
+def ran(command, check=None):
+    """Whether a shell command ran a test, a build or the work itself: a known runner at the start of any of its steps, or the
+    project's own check anywhere in it."""
+    if check and check in command: return True
+    return any(RUNS.match(PREFIX.sub("", seg.strip())) for seg in re.split(r"&&|\|\||[;|\n]", command))
+
+
+def _counts(path):
+    """An edit that makes "edited files": not a doc, not under Claude's config, the temp folder or a scratchpad."""
+    if path.lower().endswith(DOCS): return False
+    f = os.path.realpath(path)
+    return not any(f == s or f.startswith(s.rstrip(os.sep) + os.sep) for s in (os.path.realpath(r) for r in stackinfo._scratch_roots() if r))
+
+
+def proof_text(cmd):
+    return f"Prove it works: run `{cmd}` and show me the output." if cmd else \
+        "Prove it works: show me the command output that proves it [ASK: how to check]."
+
+
+def proof(session, folder=None, answer=None, aborted=False):
+    """{"key", "text", "check"} when the session's last turn edited files, ended claiming it is done, and ran no test, build or run
+    command after its last edit; else None. answer/aborted come from the turn.complete event, which can land before the transcript's
+    final record: given, they decide the claim and the end, and the transcript only the edits and commands. Never raises."""
+    try:
+        f = facts(session)
+        if not f["turns"] or aborted: return None
+        t = f["turns"][-1]
+        said, ended = (answer, True) if answer is not None else (t["answer"], t["complete"])
+        if not ended or not any(_counts(p) for p in t["edits"]) or not claims(said): return None
+        cmd = stackinfo.check(project(f, folder))
+        if any(ran(c, cmd) for c in t["after_edit"]): return None
+        return {"key": t["ts"] or str(len(f["turns"])), "text": proof_text(cmd), "check": cmd}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None

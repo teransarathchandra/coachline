@@ -379,6 +379,37 @@ class ProveIt(unittest.TestCase):
         self.assertIsNone(home["command"]); self.assertIn("[ASK: how to check]", home["line"])
 
 
+class DoneCheck(unittest.TestCase):
+    setUp, tearDown = ProveIt.setUp, ProveIt.tearDown
+    project, transcript = ProveIt.project, ProveIt.transcript
+
+    def proof(self, stdin, *extra):
+        """pane.py --proof in-process (the temp folder is a scratch root only this process can patch), the event on stdin."""
+        import contextlib, io
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8")))), contextlib.redirect_stdout(out):
+            self.assertEqual(pane.main(["--proof", "--session", "s1", *extra]), 0)
+        return json.loads(out.getvalue())
+
+    def test_tick_and_proof_agree(self):
+        import turns
+        js = self.project("web", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+        self.transcript("s1", [os.path.join(js, "a.js")])               # edited; no answer on disk yet
+        history(self.cfg, [("s1", js, SOLID)])
+        self.assertIsNone(pane.tick("s1", width=80, io=self.io, project=js)["proof"])
+        want = turns.proof("s1", js, answer="Fixed.")
+        self.assertEqual(want["check"], "npm test")
+        self.assertEqual(self.proof(json.dumps({"answer": "Fixed.", "aborted": False}), "--project", js), want)
+        self.assertIsNone(self.proof(json.dumps({"answer": "Fixed.", "aborted": True}), "--project", js))
+        self.assertIsNone(self.proof("not json", "--project", js))
+        with open(os.path.join(self.cfg, "projects", "-w", "s1.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Fixed."}]}}) + "\n")
+        t = pane.tick("s1", width=80, io=self.io, project=js)
+        self.assertEqual(t["proof"], want)
+        self.assertEqual([l for l in t["entries"][-1]["lines"] if l[4] == "proof"], [["info", "task", want["text"], "", "proof"]])
+        self.assertEqual(self.proof("", "--project", js), want)          # empty stdin: from the transcript
+
+
 class Actions(unittest.TestCase):
     def test_enhance_starts_one_background_analysis(self):
         with mock.patch.object(coach, "spawn_key") as spawn, mock.patch("sys.stdout"):

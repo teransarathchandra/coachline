@@ -1,4 +1,5 @@
 import json, os, re, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -818,6 +819,38 @@ class Research(Base):
         acts = [l[4] for l in watch.card_lines(st, watch.new_ui(), 0, e, 80, acts=True) if l[1] == "itemacts"]
         self.assertEqual(acts, ["item:w3.org/tr/wcag22", "item:x.example.com/g"])
         self.assertFalse([l for l in watch.card_lines(st, watch.new_ui(), 0, e, 80) if l[1] == "itemacts"])   # never in the terminal panel
+
+
+class DoneCheck(Base):
+    PROOF = {"key": "k", "text": "Prove it works: run `npm test` and show me the output.", "check": "npm test"}
+
+    def test_the_newest_prompt_carries_the_done_check(self):
+        history(self.cfg, [("s1", "/w", SOLID), ("s1", "/w", VAGUE)])
+        import turns
+        seen = []
+        with mock.patch.object(turns, "proof", lambda s, f, *a, **k: seen.append((s, f)) or self.PROOF):
+            st = watch.build(self.path, session="s1", folder="/here")
+        self.assertEqual(st["entries"][-1]["proof"], self.PROOF)
+        self.assertNotIn("proof", st["entries"][0])
+        self.assertEqual(seen, [("s1", "/here")])
+        with mock.patch.object(turns, "proof", lambda s, f, *a, **k: seen.append((s, f))):
+            watch.build(self.path, session="s1")
+        self.assertEqual(seen[-1], ("s1", "/w"))                    # no folder given: the session's own, from its history
+
+    def test_the_card_shows_it_and_v_copies_it(self):
+        history(self.cfg, [("s1", "/w", SOLID)])
+        st = watch.build(self.path, session="s1"); e = st["entries"][0]; e["proof"] = self.PROOF
+        ui = watch.new_ui()
+        lines = watch.card_lines(st, ui, 0, e, 80, acts=True)
+        self.assertIn(("info", "head", "Edited files and said done, but ran no check after", "", None), lines)
+        self.assertIn(("info", "task", self.PROOF["text"], "", "proof"), lines)
+        self.assertEqual([l for l in watch.card_lines(st, ui, 0, e, 80) if l[1] == "head" and l[0] == "info"][0][3:], ("v Copy", "proof"))
+        copied = []
+        class IO:
+            def copy(self, t): copied.append(t); return "pbcopy"
+        watch.handle(ui, st, "v", io=IO())
+        self.assertEqual(copied, [self.PROOF["text"]])
+        self.assertIn("paste it as your next prompt", ui["msg"])
 
 
 class WebIO:

@@ -117,5 +117,64 @@ class Project(Base):
         self.assertIsNone(turns.project(None, None))
 
 
+class Proof(Base):
+    def setUp(self):
+        super().setUp()
+        self.web = os.path.join(self.cfg, "web"); os.makedirs(self.web)
+        with open(os.path.join(self.web, "package.json"), "w") as f: json.dump({"scripts": {"test": "jest"}}, f)
+        self.a = os.path.join(self.web, "a.js")
+
+    def turn(self, *rows, answer="Fixed: the parser handles empty input now.", stop="end_turn"):
+        self.write([user("fix the parser")] + list(rows) + ([say(answer, stop=stop)] if answer is not None else []))
+        return turns.proof("s1", self.web)
+
+    def test_edited_said_done_ran_nothing(self):
+        self.assertEqual(self.turn(tool("Edit", file_path=self.a)),
+                         {"key": "2026-12-03T10:00:00.000Z", "text": "Prove it works: run `npm test` and show me the output.",
+                          "check": "npm test"})
+
+    def test_no_check_known_asks_how(self):
+        self.write([user("fix it"), tool("Edit", file_path="/nowhere/x.js"), say("Done.")])
+        self.assertEqual(turns.proof("s1", None)["text"], "Prove it works: show me the command output that proves it [ASK: how to check].")
+
+    def test_quiet_when_any_condition_fails(self):
+        self.assertIsNone(self.turn(tool("Edit", file_path=self.a), tool("Bash", command="cd web && npm test")))
+        self.assertIsNone(self.turn(tool("Edit", file_path=self.a), tool("Bash", command="pytest -q")))      # a runner, not the check
+        self.assertIsNone(self.turn(tool("Edit", file_path=self.a),
+                                    tool("mcp__plugin_context-mode_context-mode__ctx_execute", language="shell", code="npm test")))
+        self.assertIsNone(self.turn(tool("Bash", command="ls")))                                           # no edits
+        self.assertIsNone(self.turn(tool("Edit", file_path=self.a), answer="I couldn't find the cause."))
+        self.assertIsNone(self.turn(tool("Edit", file_path=self.a), answer="Fixed.", stop="tool_use"))     # still running
+        self.assertIsNone(self.turn(tool("Edit", file_path=os.path.join(self.web, "notes.md"))))           # docs only
+        self.assertIsNone(self.turn(tool("Write", file_path=os.path.join(self.cfg, "scratch", "t.py"))))   # scratch only
+
+    def test_only_the_last_turn(self):
+        self.write([user("fix"), tool("Edit", file_path=self.a), say("Fixed."), user("thanks", ts="2026-12-03T10:09:00.000Z"),
+                    say("You're welcome.")])
+        self.assertIsNone(turns.proof("s1", self.web))
+
+    def test_the_events_answer_wins_over_the_transcript(self):
+        self.turn(tool("Edit", file_path=self.a), answer=None)          # the final record is not on disk yet
+        self.assertIsNone(turns.proof("s1", self.web))
+        self.assertEqual(turns.proof("s1", self.web, answer="All set: it works now.")["check"], "npm test")
+        self.assertIsNone(turns.proof("s1", self.web, answer="Fixed.", aborted=True))
+
+    def test_claims(self):
+        for t in ("Done.", "Fixed the redirect.", "I implemented the export.", "It works now.", "The page is working now.",
+                  "That should work now.", "All set.", "Resolved: the cache is cleared.", "Finished the migration."):
+            self.assertTrue(turns.claims(t), t)
+        for t in ("This is not done yet.", "The redirect isn't fixed.", "I couldn't find the cause.", "Here is the plan."):
+            self.assertFalse(turns.claims(t), t)
+
+    def test_runs(self):
+        for c in ("npm test", "pnpm run build", "yarn typecheck", "npx tsc --noEmit", "pytest", "python3 -m unittest discover -s tests",
+                  "go test ./...", "cargo build", "make", "claude plugin test .", "python3 scripts/pane.py --json", "node dist/cli.js",
+                  "cd web && npm test", "FOO=1 npm run test:unit", "./run_tests.sh"):
+            self.assertTrue(turns.ran(c), c)
+        for c in ("ls", "cat a.py", "git status", "grep -n make x.py", "echo npm test"):
+            self.assertFalse(turns.ran(c), c)
+        self.assertTrue(turns.ran("just verify", "just verify"))           # the project's own check, whatever it is
+
+
 if __name__ == "__main__":
     unittest.main()

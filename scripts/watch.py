@@ -40,7 +40,7 @@ POSIX_KEYS = {"[A": "up", "[B": "down", "[5~": "pgup", "[6~": "pgdn", "[H": "hom
 WIN_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}     # msvcrt fallback when VT input is unavailable
 ALIASES = {"k": "up", "j": "down", "p": "up", "n": "down", "b": "pgup", " ": "pgdn", "g": "home", "G": "end", "\x03": "q", "Q": "q",
            "c": "copy", "e": "enhance", "s": "skill", "i": "patterns", "m": "mouse", "\r": "enter", "\n": "enter", "\x1b": "esc",
-           "x": "dismiss", "a": "adopt", "r": "research", "l": "library"}
+           "x": "dismiss", "a": "adopt", "r": "research", "l": "library", "v": "proof"}
 IO = type("IO", (), {"copy": staticmethod(coach.copy_text), "enhance": staticmethod(coach.spawn_key),
                      "review": staticmethod(coach.spawn_review), "install": staticmethod(review.install_skill),
                      "mark": staticmethod(memory.mark), "research": staticmethod(coach.spawn_research),
@@ -217,9 +217,10 @@ def tab_session(tab):
     return s[0] if s else None
 
 
-def build(path, session=None, notice=True):
+def build(path, session=None, notice=True, folder=None):
     """State for render(): THIS thread's prompts (the session you are in, see current_session, or `session` when the caller knows it,
-    as the Claude Code pane does) plus what Claude knows from the rest."""
+    as the Claude Code pane does) plus what Claude knows from the rest. The newest prompt carries the done check (turns.proof) for
+    the project it worked in, found from its edits or else `folder` (default: the session's folder in history)."""
     rows = load_full(path); aft = rewrites(); L = coach.learned()
     # a session the desktop app or an editor runs writes no history.jsonl line: its prompts come from its transcript
     if session and path == coach.HIST and coach.sync_transcript(session, rows): rows = load_full(path)
@@ -237,6 +238,10 @@ def build(path, session=None, notice=True):
             adv = drafts.lookup(text)
             rec = {"advice": adv} if adv else {}
         st["entries"].append(entry_for(ts, proj, text, gap, rec, mem, key))
+    if st["entries"] and cur:
+        import turns
+        p = turns.proof(cur, folder or here)
+        if p: st["entries"][-1]["proof"] = p
     st["research_paused"] = discover.paused_until() if st["ai"] else None
     st["insights"] = insights(st["entries"], rows, L)
     st["evidence"] = coach.evidence_line(rows)
@@ -323,6 +328,10 @@ def card_lines(st, ui, i, e, iw, acts=False, meter_cells=True):
     cut = len(pl) > 5 or dw(pl[0]) > 5 * MAX_WIDTH         # the second: unwrapped for a pane that wraps it, about five lines' worth
     if cut: pl = pl[:5]; pl[-1] = clip(pl[-1] + " ", min(iw, 5 * MAX_WIDTH) - 1) + "…"
     out += [("prompt", "prompt", w, "", None) for w in pl] + ([("prompt", "meta", "Enter shows the whole prompt", "", "enter")] if cut else [])
+    if e.get("proof"):          # the done check: the pane module draws its Ask for proof button on the text line; this panel copies (v)
+        out += [("", "blank", "", "", None), ("info", "head", "Edited files and said done, but ran no check after",
+                                               "" if acts else "v Copy", None if acts else "proof")]
+        out += [("info", "task", w, "", "proof" if acts else None) for w in wrap(e["proof"]["text"], iw)]
     adv = e["advice"]
     if adv:
         bullets = list(adv.get("tips", []))
@@ -753,6 +762,13 @@ def handle(ui, st, key, io=None):
     if key == "mouse":
         ui["mouse"] = not ui["mouse"]; ui["emit"] = MOUSE_ON if ui["mouse"] else MOUSE_OFF
         ui["msg"] = "mouse on: wheel scrolls, click selects (m turns it off)" if ui["mouse"] else "mouse off: select and copy text with the mouse (m turns it on)"
+        return False
+    if key == "proof":
+        if e is None or not e.get("proof"): ui["msg"] = "nothing to prove here: the done check speaks after a turn that edited files and said done"
+        else:
+            m = io.copy(e["proof"]["text"])
+            ui["msg_kind"] = "ok" if m else "bad"
+            ui["msg"] = "copied: paste it as your next prompt" if m else "no clipboard available here: select the text instead"
         return False
     if key == "copy":
         if e is None: ui["msg"] = "no prompt selected"
