@@ -63,5 +63,66 @@ class Detect(unittest.TestCase):
         self.assertEqual((len(got), got[0], got[1]), (12, "node", "@tanstack/lib1@1"))
 
 
+class Check(unittest.TestCase):
+    def setUp(self): self.tmp = tempfile.TemporaryDirectory(); self.d = self.tmp.name
+    def tearDown(self): self.tmp.cleanup()
+    def at(self, name, text): write(os.path.join(self.d, name), text)
+    def pkg(self, scripts): self.at("package.json", json.dumps({"scripts": scripts}))
+    PY = "python" if os.name == "nt" else "python3"
+
+    def test_package_json_runner_from_the_lockfile(self):
+        self.pkg({"test": "vitest"})
+        self.assertEqual(stackinfo.check(self.d), "npm test")
+        self.at("yarn.lock", ""); self.assertEqual(stackinfo.check(self.d), "yarn test")
+        os.remove(os.path.join(self.d, "yarn.lock")); self.at("pnpm-lock.yaml", "")
+        self.assertEqual(stackinfo.check(self.d), "pnpm test")
+        os.remove(os.path.join(self.d, "pnpm-lock.yaml")); self.at("bun.lockb", "")
+        self.assertEqual(stackinfo.check(self.d), "bun run test")
+        os.remove(os.path.join(self.d, "bun.lockb")); self.at("bun.lock", "")
+        self.assertEqual(stackinfo.check(self.d), "bun run test")
+
+    def test_npm_default_test_is_none_then_typecheck_then_build(self):
+        self.pkg({"test": 'echo "Error: no test specified" && exit 1', "typecheck": "tsc --noEmit", "build": "vite build"})
+        self.assertEqual(stackinfo.check(self.d), "npm run typecheck")
+        self.pkg({"type-check": "tsc", "build": "x"}); self.assertEqual(stackinfo.check(self.d), "npm run type-check")
+        self.pkg({"tsc": "tsc", "build": "x"}); self.assertEqual(stackinfo.check(self.d), "npm run tsc")
+        self.pkg({"build": "vite build"}); self.assertEqual(stackinfo.check(self.d), "npm run build")
+
+    def test_makefile_first_within_a_kind(self):
+        self.pkg({"test": "jest"}); self.at("Makefile", "build:\n\tcc x\ntest: build\n\t./run\n")
+        self.assertEqual(stackinfo.check(self.d), "make test")
+        self.at("Makefile", "check:\n\t./run\n"); self.assertEqual(stackinfo.check(self.d), "make check")
+        self.at("Makefile", "all:\n\tcc x\n"); self.assertEqual(stackinfo.check(self.d), "npm test")
+
+    def test_python(self):
+        self.at("pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-q'\n"); self.assertEqual(stackinfo.check(self.d), "pytest")
+        self.at("pyproject.toml", '[project]\ndependencies = ["pytest>=8"]\n'); self.assertEqual(stackinfo.check(self.d), "pytest")
+        self.at("pyproject.toml", "[tool.mypy]\nstrict = true\n"); self.assertEqual(stackinfo.check(self.d), "mypy .")
+        self.at("conftest.py", ""); self.assertEqual(stackinfo.check(self.d), "pytest")
+
+    def test_test_before_build_across_sources(self):
+        self.pkg({"build": "vite build"}); self.at("pyproject.toml", "[tool.pytest.ini_options]\n")
+        self.assertEqual(stackinfo.check(self.d), "pytest")
+
+    def test_unittest_with_no_manifest(self):
+        os.makedirs(os.path.join(self.d, ".git")); self.at(os.path.join("tests", "test_x.py"), "")
+        self.assertEqual(stackinfo.check(self.d), f"{self.PY} -m unittest discover -s tests")
+
+    def test_go_and_cargo(self):
+        self.at(os.path.join("g", "go.mod"), "module x\n"); self.assertEqual(stackinfo.check(os.path.join(self.d, "g")), "go test ./...")
+        self.at(os.path.join("r", "Cargo.toml"), "[package]\n"); self.assertEqual(stackinfo.check(os.path.join(self.d, "r")), "cargo test")
+
+    def test_nothing_known_never_raises(self):
+        self.assertIsNone(stackinfo.check(None))
+        self.assertIsNone(stackinfo.check(os.path.join(self.d, "missing")))
+        self.assertIsNone(stackinfo.check(self.d))
+        self.at("package.json", "{not json"); self.assertIsNone(stackinfo.check(self.d))
+        self.at("package.json", "[1, 2]"); self.assertIsNone(stackinfo.check(self.d))
+
+    def test_check_line(self):
+        self.assertEqual(stackinfo.check_line("npm test"), "Done when `npm test` passes: show me its output.")
+        self.assertEqual(stackinfo.check_line(None), "Done when: show me the command output that proves it works [ASK: how to check].")
+
+
 if __name__ == "__main__":
     unittest.main()

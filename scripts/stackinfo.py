@@ -147,3 +147,69 @@ def root_of(paths):
         return max(count, key=lambda d: (count[d], last[d])) if count else None
     except (OSError, ValueError, TypeError, AttributeError):
         return None
+
+
+NPM_DEFAULT_TEST = "no test specified"   # npm init's placeholder test script: it checks nothing
+PY = "python" if os.name == "nt" else "python3"
+
+
+def _has(d, *names):
+    return any(os.path.exists(os.path.join(d, n)) for n in names)
+
+
+def _make(d):
+    """{kind: command} from a Makefile's targets."""
+    try: targets = set(re.findall(r"(?m)^([A-Za-z0-9_.-]+)\s*:(?!=)", _text(os.path.join(d, "Makefile"))))
+    except OSError: return {}
+    return {"test": next((f"make {t}" for t in ("test", "check") if t in targets), None)}
+
+
+def _node(d):
+    try: scripts = json.loads(_text(os.path.join(d, "package.json"))).get("scripts") or {}
+    except (OSError, ValueError, AttributeError): return {}
+    if not isinstance(scripts, dict): return {}
+    run = ("pnpm", "pnpm") if _has(d, "pnpm-lock.yaml") else ("yarn", "yarn") if _has(d, "yarn.lock") \
+        else ("bun run", "bun run") if _has(d, "bun.lock", "bun.lockb") else ("npm", "npm run")
+    test = scripts.get("test")
+    out = {"test": f"{run[0]} test" if isinstance(test, str) and test.strip() and NPM_DEFAULT_TEST not in test else None}
+    out["typecheck"] = next((f"{run[1]} {n}" for n in ("typecheck", "type-check", "tsc") if isinstance(scripts.get(n), str)), None)
+    out["build"] = f"{run[1]} build" if isinstance(scripts.get("build"), str) else None
+    return out
+
+
+def _py(d):
+    try: pyproject = _text(os.path.join(d, "pyproject.toml"))
+    except OSError: pyproject = ""
+    tests = os.path.join(d, "tests")
+    unit = os.path.isdir(tests) and any(n.startswith("test_") and n.endswith(".py") for n in os.listdir(tests))
+    pytest = "pytest" in pyproject or _has(d, "pytest.ini", "conftest.py")
+    return {"test": "pytest" if pytest else f"{PY} -m unittest discover -s tests" if unit else None,
+            "typecheck": "mypy ." if "[tool.mypy]" in pyproject or _has(d, "mypy.ini") else None}
+
+
+def _gomod(d):
+    return {"test": "go test ./...", "typecheck": "go vet ./...", "build": "go build ./..."} if _has(d, "go.mod") else {}
+
+
+def _cargo(d):
+    return {"test": "cargo test", "typecheck": "cargo check", "build": "cargo build"} if _has(d, "Cargo.toml") else {}
+
+
+def check(root):
+    """The command that proves work in this project is done: its test command from any source, else its typecheck, else its build;
+    within a kind the Makefile, package.json, Python, go.mod, Cargo.toml in that order. None when none is known. Never raises."""
+    try:
+        if not root or not os.path.isdir(root): return None
+        found = [f(root) for f in (_make, _node, _py, _gomod, _cargo)]
+        for kind in ("test", "typecheck", "build"):
+            cmd = next((x.get(kind) for x in found if x.get(kind)), None)
+            if cmd: return cmd
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def check_line(cmd):
+    """The sentence a prompt carries to say what proves it is done."""
+    return f"Done when `{cmd}` passes: show me its output." if cmd else \
+        "Done when: show me the command output that proves it works [ASK: how to check]."
