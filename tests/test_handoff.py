@@ -85,6 +85,15 @@ class Handoff(unittest.TestCase):
         for p in ("fix the login redirect after sign in", "keep the session cookie", "now tidy the tests"): self.assertIn(p, self.sent())
         self.assertIn("--model sonnet", self.sent())
 
+    def test_handoff_carries_what_you_asked_that_was_never_seen(self):
+        import handoff
+        with open(coach.OFF, "w") as f: f.write("/w\n")
+        self.transcript("s1", [("fix the redirect, then update the CHANGELOG and open a PR", "Done.", ["/w/src/a.py"])])
+        rec = handoff.make("s1", "/w")
+        self.assertIn("Not seen done in that session (from your own asks): update CHANGELOG; open a pull request.", rec["text"])
+        self.transcript("s2", [("fix the redirect please, it loops after sign in", "Done.", ["/w/src/a.py"])])
+        self.assertNotIn("Not seen done", handoff.make("s2", "/w")["text"])
+
     def test_handoff_in_a_private_project_never_reaches_claude(self):
         import handoff
         with open(coach.OFF, "w") as f: f.write("/w\n")

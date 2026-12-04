@@ -364,6 +364,12 @@ def card_lines(st, ui, i, e, iw, acts=False, meter_cells=True):
     rc = e.get("receipt")
     facts = receipt.line(rc) if rc else None
     if facts: out += [("info", "bluedim", w, "", None) for w in wrap("Receipt \u00b7 " + facts, iw)]
+    asks = (rc or {}).get("asks") or []
+    if asks:                    # what you asked that the session can show, and what it shows (brief.py); facts, no button
+        import brief
+        out += [("", "blank", "", "", None), ("info", "head", "Your asks", brief.summary(asks), None)]
+        for a in asks:          # what went as asked is quiet; what is not seen, failed or broken stands out
+            out += [("info", "bluedim" if a["status"] in ("done", "kept") else "task", w, "", None) for w in wrap(brief.row(a), iw, "  ")]
     for f in (rc or {}).get("findings") or []:      # what the turn did that you'd want to know: its follow-up fills the box (v copies)
         out += [("", "blank", "", "", None), ("bad", "head", f["title"], "" if acts else "v Copy", None if acts else "ask")]
         # the pane fills the box with the line's own text: one line there, however long
