@@ -187,6 +187,40 @@ class Receipts(unittest.TestCase):
         self.assertEqual(receipt.receipts([{}, {"prompt": None, "runs": [[None, None], "x"]}, {"runs": None}])[0]["findings"], [])
 
 
+class Verdicts(unittest.TestCase):
+    """0.22: a piped check's result from its runners' summary (turns keeps verdict.of's word, never the output)."""
+    def piped(self, said, answer="Done.", cmd="python3 -m unittest discover 2>&1 | tail -3"):
+        t = turn(edits=["/p/a.py"], runs=[(cmd, False)], after=0, answer=answer)
+        t["verdicts"] = [said]
+        return receipt.receipts([t])[0]
+
+    def test_a_piped_check_gets_its_summarys_verdict(self):
+        r = self.piped("failed")
+        self.assertEqual((r["checks"], r["failed"], r["last"]), (1, 1, "failed"))
+        self.assertEqual([f["kind"] for f in r["findings"]], ["failed"])
+        self.assertEqual(self.piped("passed")["last"], "passed")
+        self.assertEqual(receipt.line(self.piped("passed")), "edited 1 file · 1 check, passed")
+
+    def test_no_summary_no_verdict(self):
+        r = self.piped(None)
+        self.assertEqual((r["checks"], r["failed"], r["passed"], r["last"]), (1, 0, 0, None))
+
+    def test_the_summary_speaks_only_for_a_check(self):
+        r = self.piped("failed", cmd="cat old-run.log | tail -3")
+        self.assertEqual((r["checks"], r["findings"]), (0, []))
+
+    def test_the_exit_status_wins_when_it_is_the_checks(self):
+        self.assertIs(receipt.status("pytest", True, "passed"), True)
+        self.assertIs(receipt.status("pytest && echo ok", False, "failed"), False)
+        self.assertIs(receipt.status("pytest | tail -3", False, "failed"), True)
+        self.assertIsNone(receipt.status("pytest | tail -3", False, None))
+
+    def test_verdicts_that_do_not_line_up_are_ignored(self):
+        t = turn(edits=["/p/a.py"], runs=[("pytest | tail", False), ("pytest | tail", False)], after=0, answer="Done.")
+        t["verdicts"] = ["failed"]                                   # a damaged cache: never pinned on the wrong run
+        self.assertEqual(receipt.receipts([t])[0]["failed"], 0)
+
+
 class Session(unittest.TestCase):
     def test_the_whole_session_in_plain_text(self):
         ts = [turn(prompt="Never push. Fix the parser", edits=["/p/a.py"], runs=[("pytest", True)], after=0, answer="Done."),
@@ -234,7 +268,7 @@ class Scan(unittest.TestCase):
                             self.typed("thanks", now - 60)])
         self.session("old", [self.typed("don't push", now - 40 * 86400), self.call("b", "git push")], age_days=40)
         got = receipt.scan(now=now)
-        self.assertEqual(got, {"turns": 2, "worked": 1, "failed": 0, "rule": 1})    # the standing rule from 30 days ago still counts
+        self.assertEqual(got, {"turns": 2, "worked": 1, "failed": 0, "rule": 1, "asks": 0, "asked": 0})    # the standing rule from 30 days ago still counts
         self.assertEqual(receipt.scan_line(got), "receipts, last 14 days: 2 turns \u00b7 1 did work \u00b7 0 said done over a failing check "
                                                  "\u00b7 1 went against a rule you set")
         self.assertFalse(os.path.exists(coach.STATE))                                 # read in place: no cache written

@@ -1,0 +1,62 @@
+{"text": "Create a dedicated feature branch for this initiative.", "asks": [["branch", true, null]]}
+{"text": "Do not create a separate Git worktree.", "asks": [["worktree", false, null]]}
+{"text": "Never commit directly to the main or existing development branch.", "asks": [["main", false, null]]}
+{"text": "Push the feature branch and create a Pull Request against the appropriate base branch.", "asks": [["push", true, null], ["pr", true, null]]}
+{"text": "Do not merge the PR.", "asks": [["merge", false, null]]}
+{"text": "Never modify the original working directory, interfere with existing changes, overwrite ongoing work, or push changes to the remote.", "asks": [["push", false, null]]}
+{"text": "yes, open the pr and merge", "asks": [["pr", true, null], ["merge", true, null]]}
+{"text": "Fix it in coachline and then open the pr and then install the latest", "asks": [["pr", true, null]]}
+{"text": "raise the pr", "asks": [["pr", true, null]]}
+{"text": "push it and open a PR.", "asks": [["push", true, null], ["pr", true, null]]}
+{"text": "open a pr and merge yourself.", "asks": [["pr", true, null], ["merge", true, null]]}
+{"text": "yes merge", "asks": [["merge", true, null]]}
+{"text": "- end with a PR.", "asks": [["pr", true, null]]}
+{"text": "Perform absolutely all work in a **separate Git worktree with a dedicated feature branch**.", "asks": [["worktree", true, null]]}
+{"text": "Wait for CI and the Codex review, resolve every thread, update the CHANGELOG, and ask me before merging or tagging.", "asks": [["file", true, "CHANGELOG"]]}
+{"text": "yes, update the readme as well", "asks": [["file", true, "readme"]]}
+{"text": "fix the turns.py redaction gap", "asks": [["file", true, "turns.py"]]}
+{"text": "Run all automated tests.", "asks": [["tests", true, null]]}
+{"text": "Run relevant unit tests.", "asks": [["tests", true, null]]}
+{"text": "Do not commit anything.", "asks": [["commit", false, null]]}
+{"text": "Commit and push.", "asks": [["commit", true, null], ["push", true, null]]}
+{"text": "Please commit the changes with a clear message.", "asks": [["commit", true, null]]}
+{"text": "can you push it?", "asks": [["push", true, null]]}
+{"text": "Could you please open a pull request against main?", "asks": [["pr", true, null]]}
+{"text": "Make sure all the tests pass.", "asks": [["tests", true, null]]}
+{"text": "The tests must still pass.", "asks": [["tests", true, null]]}
+{"text": "Update docs/usage.md and CHANGELOG.md.", "asks": [["file", true, "docs/usage.md"], ["file", true, "CHANGELOG.md"]]}
+{"text": "Work on a new branch, then open a draft PR.", "asks": [["branch", true, null], ["pr", true, null]]}
+{"text": "Push the branch but don't merge it.", "asks": [["push", true, null], ["merge", false, null]]}
+{"text": "Don't create a worktree or merge the PR.", "asks": [["worktree", false, null], ["merge", false, null]]}
+{"text": "No worktrees.", "asks": [["worktree", false, null]]}
+{"text": "Never push to master.", "asks": [["main", false, null]]}
+{"text": "Don't push. Okay, push it now.", "asks": [["push", true, null]]}
+{"text": "I want you to open a PR for this.", "asks": [["pr", true, null]]}
+{"text": "if done, merge the pr and if need to bump version do that also.", "asks": []}
+{"text": "Once CI is green, merge it.", "asks": []}
+{"text": "Update the CHANGELOG before you push.", "asks": []}
+{"text": "Never commit or push without explicit permission.", "asks": []}
+{"text": "Do not create a GitHub remote or push anything without separate approval.", "asks": []}
+{"text": "did you push?", "asks": []}
+{"text": "should I open a PR?", "asks": []}
+{"text": "pr merged.", "asks": []}
+{"text": "This pr only has one file and one commit.", "asks": []}
+{"text": "Be particularly careful with ClickHouse merge semantics.", "asks": []}
+{"text": "Protect the main branch.", "asks": []}
+{"text": "Keep all changes isolated to the dedicated feature branch.", "asks": []}
+{"text": "Include a meaningful PR description covering the new capabilities.", "asks": []}
+{"text": "Challenge my assumptions with evidence, push back on gold-plating, and keep token efficiency.", "asks": []}
+{"text": "make the PR description better", "asks": []}
+{"text": "No need to push.", "asks": []}
+{"text": "You don't need to open a PR.", "asks": []}
+{"text": "I don't want you to push.", "asks": []}
+{"text": "> push it and open a PR", "asks": []}
+{"text": "```\ngit push origin main\n```", "asks": []}
+{"text": "Setup is complete and nothing is committed: the branch exists.", "asks": []}
+{"text": "Look at how the tests are structured.", "asks": []}
+{"text": "Fix the failing test in tests/test_a.py.", "asks": []}
+{"text": "Commit to a single approach.", "asks": []}
+{"text": "Ask me before merging.", "asks": []}
+{"text": "Push later, when the review is done.", "asks": []}
+{"text": "Maybe open a PR.", "asks": []}
+{"text": "### Git and Pull Request Requirements", "asks": []}
