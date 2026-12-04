@@ -1,5 +1,6 @@
 """Wasted turns: interrupted, corrected, unproven (from outcomes.jsonl) and re-explained (from history), counted per 7 days."""
 import json, os, unittest
+from unittest import mock
 
 from test_state import Base
 import coach, wasted
@@ -27,6 +28,22 @@ class Wasted(Base):
     def test_a_task_explained_again_in_a_new_session(self):
         self.assertEqual(self.again(), [NOW - DAY])
         self.assertEqual(self.again(then=(NOW - DAY, "/w", CLOSE, "s1")), [])                        # the same session: a follow-up
+
+    def test_the_first_prompt_is_the_first_real_one(self):
+        rows = [(NOW - 3 * DAY, "/w", P, "s1"), (NOW - DAY - 9, "/w", "/model opus", "s2"), (NOW - DAY - 5, "/w", "ok", "s2"),
+                (NOW - DAY, "/w", CLOSE, "s2")]
+        self.assertEqual(wasted.reexplained(rows, NOW - 7 * DAY, NOW), [NOW - DAY])
+        rows[1] = (NOW - DAY - 9, "/w", "/resume", "s2")                                             # a resumed session: not new
+        self.assertEqual(wasted.reexplained(rows, NOW - 7 * DAY, NOW), [])
+
+    def test_each_prompt_is_split_into_words_once(self):
+        import library
+        rows = [(NOW - 6 * DAY + i * 600, "/w", f"rework the {w} module so the importer handles empty files and logs", f"s{i}")
+                for i, w in enumerate("alpha beta gamma delta epsilon zeta theta iota kappa lambda mu nu xi omicron pi rho".split())]
+        real, calls = library.words, []
+        with mock.patch.object(library, "words", lambda t: calls.append(t) or real(t)):
+            wasted.reexplained(rows, NOW - 7 * DAY, NOW)
+        self.assertLessEqual(len(calls), 2 * len(rows))
 
     def test_not_re_explained(self):
         self.assertEqual(self.again(first=(NOW - 3 * DAY, "/w", "fix the checkout discount", "s1"),

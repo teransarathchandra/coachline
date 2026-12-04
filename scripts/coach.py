@@ -395,9 +395,9 @@ _NT = r"(?:n['\u2019]?t|\s+not)"
 CORRECTION = re.compile(r"^((no|nope)(?=\s*[,.!;:]|\s*$)|that['\u2019]?s (wrong|not)\b|not what i\b|not quite\b|(wait,?\s+)?i meant\b|undo that\b"
                         r"|you (did" + _NT + r" (understand|get it)|misunderstood|misread|missed)\b"
                         r"|((it|that|this)(['\u2019]?s|\s+is)?\s+)?still\s+(not\s+(working|fixed)|failing|fails|broken|(does|is)" + _NT +
-                        r"\s+work(ing)?|the same)\b"
+                        r"\s+work(ing)?|the same(?=\s*[,.!;:]|\s*$|\s+(error|issue|problem|bug|result|output|thing)\b))\b"
                         r"|(it|that|this) (did|does)" + _NT + r" work\b"
-                        r"|wrong (file|one|place|function|method|class|component|page|line|branch|folder|directory|repo|project|thing)\b)", re.I)
+                        r"|wrong (file|one|place|function|method|class|component|page|line|branch|folder|directory|repo|project|thing)(?=\s*[,.!;:]|\s*$))", re.I)
 
 def is_correction(text):
     return bool(CORRECTION.match(" ".join(re.sub(r"^\W+", "", body(text)).split()[:CORRECTION_WORDS])))
@@ -407,9 +407,10 @@ def record_outcome(kind, prompt, now=None, key=None):
     redacted. Never the prompt itself. Commands (/clear, !ls, # note) and bare replies are not prompts. key: the turn it is about; one
     line per kind and key a day (the done check asked twice). One write of one line: several tabs may append at once."""
     t = prompt.strip()
-    if t[:1] in ("/", "!", "#") or not scorable(t): return False
+    # an unproven turn is the answer's, not the prompt's: "yes" or "/ship" after a plan is where unchecked edits happen most
+    if not t or kind != "unproven" and (t[:1] in ("/", "!", "#") or not scorable(t)): return False
     now = time.time() if now is None else now
-    head = " ".join(redact(body(t)).split()[:4])
+    head = " ".join(redact(body(t).strip() or t).split()[:4])         # a bare command ("/ship") has no body: itself
     if kind == "corrected" and any(o.get("kind") == "aborted" and o.get("head") == head and abs(o["ts"] - now) < 600 for o in outcomes(1, now)):
         return False                                          # stopped, then "no, I meant…": one rework, not two
     if key is not None and any(o.get("kind") == kind and o.get("key") == key for o in outcomes(1, now)): return False

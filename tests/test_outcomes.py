@@ -28,7 +28,8 @@ class Outcomes(Base):
                   "still failing on CI", "still broken after that", "it still doesn't work", "that didn't work", "you missed the footer",
                   "wrong file, the other one", "Still the same error"):
             self.assertTrue(coach.is_correction(t), t)
-        for t in ("still need to add tests", "it works, now add tests", "now add tests", "nothing else", "know what? add tests", "not working yet, keep going",
+        for t in ("Wrong branch name in README, please fix it", "wrong page title on the landing, change it",
+                  "still the same approach for the API please", "still need to add tests", "it works, now add tests", "now add tests", "nothing else", "know what? add tests", "not working yet, keep going",
                   "no worries, now add tests", "No need to touch the docs", "Actually also add a test", "revert the migration in db/0042.py",
                   "no-op the logger in prod"):
             self.assertFalse(coach.is_correction(t), t)
@@ -55,6 +56,12 @@ class Outcomes(Base):
         a = self.lines()[0]
         self.assertEqual((a["v"], a["kind"], a["key"], a["head"]), (2, "unproven", "k1", "fix the parser for"))
         self.assertEqual(len(self.lines()), 3)
+
+    def test_unproven_counts_after_a_bare_reply_or_a_command(self):
+        for i, t in enumerate(("yes", "go ahead", "/ship")):
+            self.assertTrue(coach.record_outcome("unproven", t, now=1000.0 + i, key=f"k{i}"), t)
+        self.assertEqual([l["head"] for l in self.lines()], ["yes", "go ahead", "/ship"])
+        self.assertFalse(coach.record_outcome("aborted", "yes", now=2000.0))                  # other kinds: still prompts only
 
     def test_the_evidence_line_counts_rework_not_unproven(self):
         now = time.time()
