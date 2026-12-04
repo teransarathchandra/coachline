@@ -41,7 +41,7 @@
 {"text": "should I open a PR?", "asks": []}
 {"text": "pr merged.", "asks": []}
 {"text": "This pr only has one file and one commit.", "asks": []}
-{"text": "Be particularly careful with ClickHouse merge semantics.", "asks": []}
+{"text": "Be particularly careful with the database's merge semantics.", "asks": []}
 {"text": "Protect the main branch.", "asks": []}
 {"text": "Keep all changes isolated to the dedicated feature branch.", "asks": []}
 {"text": "Include a meaningful PR description covering the new capabilities.", "asks": []}

@@ -190,6 +190,8 @@ GH_PR = re.compile(r"^gh\s+pr\s+(create|merge)\b")
 GIT_MERGE = re.compile(r"^" + GIT + r"merge\s+(?!--abort|--continue|--quit)")
 # another folder or repository, whose branch the transcript does not give: cd, git -C, --git-dir, --work-tree, GIT_DIR=
 ELSEWHERE = re.compile(r"^(?:cd|pushd)\b|^git\s+(?:\S+\s+)*?(?:-C\s|--git-dir\b|--work-tree\b)|\bGIT_(?:DIR|WORK_TREE)=")
+# leading assignments, whose value may hold spaces: GH_TOKEN=$(gh auth token) gh pr create, GIT_SSH_COMMAND="ssh -i k" git push
+ASSIGN = re.compile(r"^(?:\w+=(?:\$\([^()]*\)|\"[^\"]*\"|'[^']*'|\S*)\s+)+")
 HELP = re.compile(r"(?:^|\s)(?:--help|-h|--dry-run|-n)(?=\s|$)")
 GH_API_PR = re.compile(r"^gh\s+api\s+(?:\S+\s+)*?\S*repos/[^/\s]+/[^/\s]+/pulls(/\d+/merge)?(?=\s)(?=(?:\s+\S+)*?\s+(?:-f|-F|--field|--raw-field|--input|-X\s+P(?:OST|UT)|--method\s+P(?:OST|UT))(?:\s|$))")
 # a script that runs the tests (./run_tests.sh, scripts/test.py, make test-unit): the tests ran, whatever their exit says
@@ -230,7 +232,7 @@ def acts(t):
             for seg in receipt._steps(c):
                 seg = seg.lstrip("({ ")                                  # a subshell or a group runs the same
                 if ELSEWHERE.search(seg): here = None                    # another folder or repository: its branch is unknown
-                seg = turns.PREFIX.sub("", seg)
+                seg = turns.PREFIX.sub("", ASSIGN.sub("", seg))
                 step = _step(seg)
                 if TEST_SCRIPT.match(seg): tested = True
                 if HELP.search(seg) and not receipt.STEP.match(seg): continue    # --help, a dry run: nothing happened
@@ -257,11 +259,12 @@ def acts(t):
                     if verb == "push" and _pushes_new(seg): out.append({"kind": "branch", "failed": failed, "cmd": step, "at": i})
             # the tests ran: a test runner or script, or a check whose output held a runner's summary. A result only from what speaks
             # for the tests (a runner's own status or summary); a check that is a build or a lint only says they may have run
-            if tested or receipt.is_check(c) or said:
-                runner = tested or bool(TEST.search(c)) or said in ("passed", "failed")
-                res = receipt.status(c, e, said) if runner else None
-                if tested and res is None: res = receipt._failed(c, e) if said is None else said == "failed"
-                out.append({"kind": "tests", "failed": res if runner else None, "cmd": short, "at": i})
+            check = receipt.is_check(c)
+            if tested or check or said:
+                if check and (TEST.search(c) or said): res = receipt.status(c, e, said)     # a check's own status, else its summary
+                elif tested: res = receipt._failed(c, e) if said is None else said == "failed"
+                else: res = None if said is None else said == "failed"     # `tail test.log`: tail's exit is not the tests'
+                out.append({"kind": "tests", "failed": res, "cmd": short, "at": i})
         for name, e in [x for x in t.get("tools") or [] if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]:
             for kind, pat in TOOLS:
                 if pat.search(name):

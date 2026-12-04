@@ -82,6 +82,11 @@ class Evidence(unittest.TestCase):
         acts = brief.acts(turn(tools=[("EnterWorktree", None)]))
         self.assertEqual([a["kind"] for a in acts], ["worktree", "branch"])
 
+    def test_assignments_before_the_command(self):
+        self.assertEqual(self.kinds("GH_TOKEN=$(gh auth token --user x) gh pr create --fill"), [("pr", False, None)])
+        self.assertEqual(self.kinds('GIT_SSH_COMMAND="ssh -i k" git push', "feat"), [("push", False, False)])
+        self.assertEqual(self.kinds("A=1 B='x y' git commit -m x", "main"), [("commit", False, True)])
+
     def test_main(self):
         self.assertEqual(self.kinds("git commit -m x", "main"), [("commit", False, True)])
         self.assertEqual(self.kinds("git checkout -b feat && git commit -m x", "main"), [("branch", False, None), ("commit", False, False)])
@@ -108,6 +113,8 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.kinds("bash scripts/test_all.sh | tail", verdict="passed"), [("tests", False, None)])
         self.assertEqual(self.kinds("make check"), [("tests", None, None)])
         self.assertEqual(self.kinds("ls", verdict="passed"), [("tests", False, None)])     # a runner's summary in the output
+        self.assertEqual(self.kinds("tail -5 /tmp/test.log", verdict="failed"), [("tests", True, None)])   # tail's exit is not the tests'
+        self.assertEqual(self.kinds("tail -5 /tmp/test.log"), [])
 
     def test_a_file_only_named_is_touched_not_done(self):
         ts = [turn("update README.md", runs=[("cat README.md", False)])]
