@@ -199,7 +199,11 @@ def main(argv):
         except ValueError: ev = None
         if not isinstance(ev, dict) or not a.session: sys.stdout.write("null"); return 0
         answer = ev.get("answer") if isinstance(ev.get("answer"), str) else None
-        sys.stdout.write(json.dumps(turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted"))))); return 0
+        pr = turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted")))
+        if pr:
+            try: coach.record_outcome("unproven", pr["prompt"], key=pr["key"])     # a wasted turn: once per turn, however often asked
+            except (ValueError, OSError): pass
+        sys.stdout.write(json.dumps(pr)); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()

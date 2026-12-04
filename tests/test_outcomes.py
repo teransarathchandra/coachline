@@ -24,7 +24,11 @@ class Outcomes(Base):
         for t in ("no, I meant the header", "No. The other file", "nope", "that's wrong, revert it", "that’s not it", "undo that please",
                   "not quite, the header", "wait, I meant the footer", "I meant the footer"):
             self.assertTrue(coach.is_correction(t), t)
-        for t in ("still failing on CI", "now add tests", "nothing else", "know what? add tests", "not working yet, keep going",
+        for t in ("you didn't understand, the header", "you misunderstood me", "that's not what I asked", "still not working",
+                  "still failing on CI", "still broken after that", "it still doesn't work", "that didn't work", "you missed the footer",
+                  "wrong file, the other one", "Still the same error"):
+            self.assertTrue(coach.is_correction(t), t)
+        for t in ("still need to add tests", "it works, now add tests", "now add tests", "nothing else", "know what? add tests", "not working yet, keep going",
                   "no worries, now add tests", "No need to touch the docs", "Actually also add a test", "revert the migration in db/0042.py",
                   "no-op the logger in prod"):
             self.assertFalse(coach.is_correction(t), t)
@@ -33,7 +37,7 @@ class Outcomes(Base):
         self.assertTrue(coach.record_outcome("aborted", "fix it now please", now=1000.0))
         self.assertTrue(coach.record_outcome("corrected", "mail bob@example.com the long report about the quarterly numbers", now=1001.0))
         a, b = self.lines()
-        self.assertEqual(a, {"v": 1, "ts": 1000.0, "kind": "aborted", "vague": True, "cells": a["cells"], "head": "fix it now please"})
+        self.assertEqual(a, {"v": 2, "ts": 1000.0, "kind": "aborted", "vague": True, "cells": a["cells"], "head": "fix it now please"})
         self.assertEqual(b["head"], "mail <email> the long")
         self.assertNotIn("quarterly", json.dumps(b))
 
@@ -42,6 +46,20 @@ class Outcomes(Base):
         self.assertFalse(coach.record_outcome("corrected", "make it look nicer please", now=1100.0))
         self.assertTrue(coach.record_outcome("corrected", "make it look nicer please", now=1000.0 + 3600))     # a later, separate one
         self.assertEqual([l["kind"] for l in self.lines()], ["aborted", "corrected"])
+
+    def test_unproven_once_per_turn_key(self):
+        self.assertTrue(coach.record_outcome("unproven", "fix the parser for empty input", now=1000.0, key="k1"))
+        self.assertFalse(coach.record_outcome("unproven", "fix the parser for empty input", now=1500.0, key="k1"))
+        self.assertTrue(coach.record_outcome("unproven", "fix the parser for empty input", now=1600.0, key="k2"))
+        self.assertTrue(coach.record_outcome("unproven", "fix the parser for empty input", now=1000.0 + 2 * 86400, key="k1"))
+        a = self.lines()[0]
+        self.assertEqual((a["v"], a["kind"], a["key"], a["head"]), (2, "unproven", "k1", "fix the parser for"))
+        self.assertEqual(len(self.lines()), 3)
+
+    def test_the_evidence_line_counts_rework_not_unproven(self):
+        now = time.time()
+        for i in range(3): coach.record_outcome("unproven", "fix the parser for empty input", now=now - i, key=str(i))
+        self.assertIsNone(coach.evidence_line([], now))
 
     def test_secrets_in_the_head_are_redacted(self):
         coach.record_outcome("aborted", "DB_PASSWORD=hunter2 breaks the deploy now", now=1.0)

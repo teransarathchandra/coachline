@@ -131,7 +131,7 @@ class Proof(Base):
     def test_edited_said_done_ran_nothing(self):
         self.assertEqual(self.turn(tool("Edit", file_path=self.a)),
                          {"key": "2026-12-03T10:00:00.000Z", "text": "Prove it works: run `npm test` and show me the output.",
-                          "check": "npm test"})
+                          "check": "npm test", "prompt": "fix the parser"})
 
     def test_no_check_known_asks_how(self):
         self.write([user("fix it"), tool("Edit", file_path="/nowhere/x.js"), say("Done.")])

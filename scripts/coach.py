@@ -388,24 +388,34 @@ SWEPT = ("current-session-*.json", "watch-*.alive", "watch-*.launching", "pane-*
 OUTCOMES = os.path.join(STATE, "outcomes.jsonl")   # turns you interrupted, prompts your next one corrected: one line each, kept OUTCOME_DAYS
 OUTCOME_DAYS = 90
 CORRECTION_WORDS = 6
-# a follow-up that says the last prompt was misread. Not REJECT: "still failing" is about the code, not the prompt
-# "no"/"nope" only on their own ("no, …", "No."): "no worries", "no need to…", "no-op" are not corrections; nor "actually also…"
-CORRECTION = re.compile(r"^((no|nope)(?=\s*[,.!;:]|\s*$)|that['\u2019]?s (wrong|not)\b|not what i\b|not quite\b|(wait,?\s+)?i meant\b|undo that\b)", re.I)
+# a follow-up that says the last answer missed: the prompt was misread, or the work did not do what was asked ("still failing")
+# "no"/"nope" only on their own ("no, …", "No."): "no worries", "no need to…", "no-op" are not corrections; nor "actually also…";
+# "still" only before what is still wrong ("still need to add tests" is more work, not a miss)
+_NT = r"(?:n['\u2019]?t|\s+not)"
+CORRECTION = re.compile(r"^((no|nope)(?=\s*[,.!;:]|\s*$)|that['\u2019]?s (wrong|not)\b|not what i\b|not quite\b|(wait,?\s+)?i meant\b|undo that\b"
+                        r"|you (did" + _NT + r" (understand|get it)|misunderstood|misread|missed)\b"
+                        r"|((it|that|this)(['\u2019]?s|\s+is)?\s+)?still\s+(not\s+(working|fixed)|failing|fails|broken|(does|is)" + _NT +
+                        r"\s+work(ing)?|the same)\b"
+                        r"|(it|that|this) (did|does)" + _NT + r" work\b"
+                        r"|wrong (file|one|place|function|method|class|component|page|line|branch|folder|directory|repo|project|thing)\b)", re.I)
 
 def is_correction(text):
     return bool(CORRECTION.match(" ".join(re.sub(r"^\W+", "", body(text)).split()[:CORRECTION_WORDS])))
 
-def record_outcome(kind, prompt, now=None):
-    """One line in outcomes.jsonl: when, what happened, how vague the prompt was, its first words redacted. Never the prompt itself.
-    Commands (/clear, !ls, # note) and bare replies are not prompts. One write of one line: several tabs may append at once."""
+def record_outcome(kind, prompt, now=None, key=None):
+    """One line in outcomes.jsonl: when, what happened (aborted, corrected, unproven), how vague the prompt was, its first words
+    redacted. Never the prompt itself. Commands (/clear, !ls, # note) and bare replies are not prompts. key: the turn it is about; one
+    line per kind and key a day (the done check asked twice). One write of one line: several tabs may append at once."""
     t = prompt.strip()
     if t[:1] in ("/", "!", "#") or not scorable(t): return False
     now = time.time() if now is None else now
     head = " ".join(redact(body(t)).split()[:4])
     if kind == "corrected" and any(o.get("kind") == "aborted" and o.get("head") == head and abs(o["ts"] - now) < 600 for o in outcomes(1, now)):
         return False                                          # stopped, then "no, I meant…": one rework, not two
+    if key is not None and any(o.get("kind") == kind and o.get("key") == key for o in outcomes(1, now)): return False
     v = vagueness(t)
-    line = json.dumps({"v": 1, "ts": now, "kind": kind, "vague": v >= 0.6, "cells": round(5 * (1 - v)), "head": head})
+    row = {"v": 2, "ts": now, "kind": kind, "vague": v >= 0.6, "cells": round(5 * (1 - v)), "head": head}
+    line = json.dumps(dict(row, key=key) if key is not None else row)
     append_line(OUTCOMES, line)
     return True
 
@@ -439,7 +449,7 @@ def evidence_line(rows, now=None):
     """Rework (interrupts, corrections) after vague prompts vs concrete ones, out of your prompts of each kind in the same 14 days.
     rows: history as load_full gives it. None until there are EVIDENCE_MIN events: a rate of two is an anecdote."""
     now = time.time() if now is None else now
-    ev = outcomes(EVIDENCE_DAYS, now)
+    ev = [e for e in outcomes(EVIDENCE_DAYS, now) if e.get("kind") in ("aborted", "corrected")]     # rework, not an unchecked "done"
     if len(ev) < EVIDENCE_MIN: return None
     cut = now - EVIDENCE_DAYS * 86400
     sent = [vague(r[2]) for r in rows if r[0] >= cut and r[2].strip()[:1] not in ("/", "!", "#") and scorable(r[2])]

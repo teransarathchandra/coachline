@@ -19,19 +19,20 @@ class FakeIO:
 class Tick(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); c = self.cfg = self.tmp.name
-        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS)
+        self.saved = (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS, coach.OUTCOMES)
         coach.CONFIG, coach.HIST, coach.STATE = c, os.path.join(c, "history.jsonl"), os.path.join(c, "coach")
         coach.USER_CFG, coach.ALIVE = os.path.join(coach.STATE, "config.json"), os.path.join(coach.STATE, "watch.alive")
         coach.REWRITES, coach.LEARNED = os.path.join(coach.STATE, "rewrites.jsonl"), os.path.join(coach.STATE, "learned.json")
         coach.REVIEW_LOCK = os.path.join(coach.STATE, "review.running")
         coach.DRAFTS = os.path.join(coach.STATE, "drafts.jsonl")
+        coach.OUTCOMES = os.path.join(coach.STATE, "outcomes.jsonl")
         os.makedirs(coach.STATE)
         self.env = mock.patch.dict(os.environ, {"COACHLINE_PLATFORM": "Darwin"}); self.env.start()
         self.io = FakeIO()
 
     def tearDown(self):
         self.env.stop()
-        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS) = self.saved
+        (coach.CONFIG, coach.HIST, coach.STATE, coach.USER_CFG, coach.ALIVE, coach.REWRITES, coach.LEARNED, coach.REVIEW_LOCK, coach.DRAFTS, coach.OUTCOMES) = self.saved
         self.tmp.cleanup()
 
     def tick(self, session="s1", now=None):
@@ -408,6 +409,21 @@ class DoneCheck(unittest.TestCase):
         self.assertEqual(t["proof"], want)
         self.assertEqual([l for l in t["entries"][-1]["lines"] if l[4] == "proof"], [["info", "task", want["text"], "", "proof"]])
         self.assertEqual(self.proof("", "--project", js), want)          # empty stdin: from the transcript
+
+    def test_a_done_check_records_one_unproven_turn(self):
+        js = self.project("web", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+        d = os.path.join(self.cfg, "projects", "-w"); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "s1.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user",
+                                "content": "fix the parser for empty input"}, "timestamp": "2026-12-03T10:00:00.000Z"}) + "\n")
+            f.write(json.dumps({"type": "assistant", "message": {"stop_reason": "end_turn", "content":
+                                [{"type": "tool_use", "name": "Edit", "input": {"file_path": os.path.join(js, "a.js")}}]}}) + "\n")
+        done = json.dumps({"answer": "Fixed.", "aborted": False})
+        self.assertEqual(self.proof(done, "--project", js)["prompt"], "fix the parser for empty input")
+        self.proof(done, "--project", js)                                # asked again (a retry, a reload): still one
+        self.assertIsNone(self.proof(json.dumps({"answer": "Fixed.", "aborted": True}), "--project", js))
+        rows = coach.outcomes(1)
+        self.assertEqual([(r["kind"], r["key"], r["head"]) for r in rows], [("unproven", "2026-12-03T10:00:00.000Z", "fix the parser for")])
 
 
 class Actions(unittest.TestCase):
