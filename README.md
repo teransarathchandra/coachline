@@ -70,7 +70,7 @@ For a new task, coachline names the **skills and plugins** you have that fit, th
 
   <img src="docs/assets/hint.gif" alt="Illustration: typing &quot;fix it now please&quot; shows an empty meter and &quot;say what 'it' or 'this' is&quot; under the box; naming the file and when it is done fills the meter" width="100%">
 
-- **Evidence**: coachline notes when you stop a turn or say "no, I meant…", and shows how often vague prompts led to rework compared with concrete ones.
+- **Evidence**: coachline notes when you stop a turn or say the answer missed ("no, I meant…", "still not working"), and shows how often vague prompts led to rework compared with concrete ones.
 - **Library**: a prompt that worked first time is kept. Type something like it later and you are told so; the Library puts it back in the box.
 
   <img src="docs/assets/library.gif" alt="The panel's own frames: l opens the Library of three saved prompts, the second is chosen and c copies it" width="100%">
@@ -78,6 +78,13 @@ For a new task, coachline names the **skills and plugins** you have that fit, th
 - **Hold**, if you turn it on: a clearly vague prompt stops at Enter with what it lacks. Enter again sends it as is. With `/coach hold rewrite`, every prompt stops at Enter and Claude's better version lands in your prompt box; Enter again sends what the box holds.
 
   <img src="docs/assets/hold.gif" alt="Illustration: with hold on, Enter on &quot;clean this up properly&quot; is held with what it lacks and the text stays in the box; Enter again sends it" width="100%">
+
+### 5 · Finish the work, and know it
+
+- **Hand off**: in the Claude Code pane (or `/coach handoff`), coachline writes the next session's prompt from this thread: the goal, decisions, open items, files touched and the next step. The next session in this folder offers it as a **Continue** card; **Use** puts it in the box.
+- **Prove it**: coachline finds the command that proves work is done here (`npm test`, `pytest`, `make test`…). While you type, the line under the box ends with `· check: npm test`, and **Add the check** puts "Done when `npm test` passes: show me its output." after your draft. It never runs the command.
+- **The done check**: when a turn edited files and said it was done without running a test, build or the code, its card says so, and **Ask for proof** puts "Prove it works: run `npm test` and show me the output." in the box.
+- **Wasted turns**: the pane ends with *this week: 3 wasted turns (−40%)*, counting turns you stopped or corrected, turns the done check flagged, and new sessions that explained a task again. `/coach stats` prints the last 8 weeks.
 
 All of it is worked out on your machine. More on the [website](https://teransarathchandra.github.io/coachline/).
 
