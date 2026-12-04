@@ -5,6 +5,7 @@
   python pane.py --enhance KEY [--session ID]      ask Claude about one prompt now (the pane's Analyse button)
   python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --handoff [--session ID] [--project DIR] [--copy]   a next-session prompt of this thread (JSON); --copy copies it
+  python pane.py --receipt [--session ID] [--project DIR]   the session's receipt in plain text (/coach receipt)
   python pane.py --proof --session ID [--project DIR]   the done check of the last turn (JSON or null); the turn.complete event's
                                                    {answer, aborted} on stdin
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
@@ -175,6 +176,8 @@ def main(argv):
     ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
     ap.add_argument("--proof", action="store_true", help="the done check of --session's last turn as JSON (or null); the turn.complete "
                     "event's {answer, aborted} on stdin, else read from the transcript")
+    ap.add_argument("--receipt", action="store_true", help="the receipt of --session (default: this folder's newest session): what each "
+                    "turn edited, checked, committed and pushed, and what went against your rules (read locally, nothing is sent)")
     ap.add_argument("--acted", nargs=2, metavar=("KEY", "use|copy"), help="the pane's Use or Copy of a prompt's analysis (counted in /coach doctor)")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
@@ -209,10 +212,18 @@ def main(argv):
         if not isinstance(ev, dict) or not a.session: sys.stdout.write("null"); return 0
         answer = ev.get("answer") if isinstance(ev.get("answer"), str) else None
         pr = turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted")))
-        if pr:
-            try: coach.record_outcome("unproven", pr["prompt"], key=pr["key"])     # a wasted turn: once per turn, however often asked
+        if not pr:                                            # no done check: the receipt's finding, if the turn has one
+            import receipt
+            pr = receipt.newest(a.session, answer, bool(ev.get("aborted")))
+        if pr and pr.get("kind", "failed") == "failed":       # said done unproven, or over a failing check: a wasted turn
+            try: coach.record_outcome("unproven", pr["prompt"], key=pr["key"])     # once per turn, however often asked
             except (ValueError, OSError): pass
         sys.stdout.write(json.dumps(pr)); return 0
+    if a.receipt:
+        import receipt, turns
+        folder = a.project or os.getcwd()
+        session = a.session or next((r[3] for r in reversed(coach.load_full(coach.HIST)) if r[1] == folder and r[3]), "")
+        sys.stdout.write(receipt.session_text(turns.facts(session)["turns"] if session else []) + "\n"); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()

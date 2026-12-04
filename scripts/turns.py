@@ -10,6 +10,7 @@ import glob, json, os, re
 
 import coach, stackinfo
 
+SHAPE = 2      # the cache's turn fields: 2 adds runs, after_err, shell_edits and compact (the receipt)
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHELLS = ("shell", "bash", "sh", "zsh", "powershell", "pwsh")
 
@@ -38,11 +39,29 @@ def _edit(block):
     return fp if isinstance(fp, str) and fp else None
 
 
+def _results(r):
+    """A user record's tool results: [(tool_use_id, is_error or None)], and the files a shell command changed (bashEditDiff)."""
+    out, changed = [], []
+    msg = r.get("message")
+    for b in (msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []):
+        if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
+            e = b.get("is_error")
+            out.append((b["tool_use_id"], e if isinstance(e, bool) else None))
+    tur = r.get("toolUseResult")
+    diff = tur.get("bashEditDiff") if isinstance(tur, dict) else None
+    if isinstance(diff, dict) and isinstance(diff.get("changedFiles"), list):
+        changed = [f for f in diff["changedFiles"] if isinstance(f, str) and f]
+    return out, changed
+
+
 def read(session):
-    """One dict per prompt you typed, oldest first: {"prompt", "ts", "edits", "after_edit", "answer", "complete"}. after_edit: the
-    commands run after the turn's last edit (every command when it edited nothing). complete: its last assistant record ended the
-    turn (stop_reason end_turn) or a turn_duration record followed. Never raises."""
-    out = []
+    """One dict per prompt you typed, oldest first: {"prompt", "ts", "edits", "after_edit", "after_err", "runs", "shell_edits",
+    "answer", "complete", "compact"}. after_edit: the commands run after the turn's last edit (every command when it edited nothing),
+    after_err their failures. runs: every command of the turn, in order, as [command, failed], failed being the tool result's is_error
+    (None until a result says). shell_edits: files a shell command changed (the edit tools' are edits). complete: its last assistant
+    record ended the turn (stop_reason end_turn) or a turn_duration record followed. compact: a compaction came before this prompt
+    and after the one before it. Never raises."""
+    out, calls, compacted = [], {}, False
     for p in _paths(session):
         try: f = open(p, encoding="utf-8")
         except OSError: continue
@@ -51,14 +70,24 @@ def read(session):
                 try:
                     r = json.loads(line)
                     if not isinstance(r, dict) or r.get("isSidechain"): continue
+                    if r.get("type") == "system" and r.get("subtype") == "compact_boundary": compacted = True; continue
                     text = coach.typed_text(r)
                     if text is not None:
-                        if text: out.append({"prompt": text, "ts": str(r.get("timestamp") or ""), "edits": [], "after_edit": [],
-                                             "answer": "", "complete": False})
+                        if text:
+                            out.append({"prompt": text, "ts": str(r.get("timestamp") or ""), "edits": [], "after_edit": [], "after_err": [],
+                                        "runs": [], "shell_edits": [], "answer": "", "complete": False, "compact": compacted})
+                            calls, compacted = {}, False
                         continue
                     if not out: continue
                     t = out[-1]
                     if r.get("type") == "system" and r.get("subtype") == "turn_duration": t["complete"] = True; continue
+                    if r.get("type") == "user":
+                        res, changed = _results(r)
+                        for cid, err in res:
+                            for ref in calls.get(cid, ()): ref[1] = err
+                        for fp in changed:
+                            if fp not in t["shell_edits"]: t["shell_edits"].append(fp)
+                        continue
                     if r.get("type") != "assistant" or not isinstance(r.get("message"), dict): continue
                     for b in r["message"].get("content") or []:
                         if not isinstance(b, dict): continue
@@ -67,11 +96,16 @@ def read(session):
                         fp = _edit(b)
                         if fp:
                             if fp not in t["edits"]: t["edits"].append(fp)
-                            t["after_edit"] = []
-                        t["after_edit"] += commands(b)
+                            t["after_edit"] = []; t["after_err"] = []
+                        for c in commands(b):
+                            ref = [c, None]
+                            t["runs"].append(ref); t["after_edit"].append(c); t["after_err"].append(ref)
+                            if isinstance(b.get("id"), str): calls.setdefault(b["id"], []).append(ref)
                     t["complete"] = r["message"].get("stop_reason") == "end_turn"
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
+    for t in out:      # after_err held the runs' own [command, failed] lists, so a result arriving later reached both
+        t["after_err"] = [ref[1] for ref in t["after_err"]]
     return out
 
 
@@ -90,7 +124,8 @@ def edited(ts):
 
 def redacted(t):
     """A turn with its prompt, answer and commands redacted; its edited paths as they are."""
-    return dict(t, prompt=coach.redact(t["prompt"]), answer=coach.redact(t["answer"]), after_edit=[coach.redact(c) for c in t["after_edit"]])
+    return dict(t, prompt=coach.redact(t["prompt"]), answer=coach.redact(t["answer"]), after_edit=[coach.redact(c) for c in t["after_edit"]],
+                runs=[[coach.redact(c), e] for c, e in t.get("runs") or []])
 
 
 def facts(session):
@@ -101,7 +136,7 @@ def facts(session):
     if c and key is not None and c.get("key") == key: return {"turns": c["turns"], "files": c["files"]}
     ts = [redacted(t) for t in read(session)]
     out = {"turns": ts, "files": edited(ts)}
-    try: coach.write_json(_cache(session), dict(out, key=key, redacted=True), stamp=False)
+    try: coach.write_json(_cache(session), dict(out, key=key, redacted=True, shape=SHAPE), stamp=False)
     except OSError: pass
     return out
 
@@ -114,6 +149,7 @@ def cached(session, with_key=False):
         return None
     if not isinstance(c, dict) or not isinstance(c.get("turns"), list) or not isinstance(c.get("files"), list): return None
     if c.get("redacted") is not True: return None                # written before 0.20: raw text, read the transcript again
+    if c.get("shape") != SHAPE: return None                      # written before the receipt's facts (0.21): read it again
     return c if with_key else {"turns": c["turns"], "files": c["files"]}
 
 

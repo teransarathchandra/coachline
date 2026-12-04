@@ -84,6 +84,7 @@ For a new task, coachline names the **skills and plugins** you have that fit, th
 - **Hand off**: in the Claude Code pane (or `/coach handoff`), coachline writes the next session's prompt from this thread: the goal, decisions, open items, files touched and the next step. The next session in this folder offers it as a **Continue** card; **Use** puts it in the box.
 - **Prove it**: coachline finds the command that proves work is done here (`npm test`, `pytest`, `make test`…). While you type, the line under the box ends with `· check: npm test`, and **Add the check** puts "Done when `npm test` passes: show me its output." after your draft. It never runs the command.
 - **The done check**: when a turn edited files and said it was done without running a test, build or the code, its card says so, and **Ask for proof** puts "Prove it works: run `npm test` and show me the output." in the box.
+- **Receipts**: each prompt's card says what its turn did: *edited 4 files · 3 checks, 1 failed, the last passed · committed*. When Claude said done over a failing check, or pushed or committed though you said not to, the card quotes it and **Ask about it** puts the follow-up in your box. `/coach receipt` gives the whole session.
 - **Wasted turns**: the pane ends with *this week: 3 wasted turns (−40%)*, counting turns you stopped or corrected, turns the done check flagged, and new sessions that explained a task again. `/coach stats` prints the last 8 weeks.
 
 All of it is worked out on your machine. More on the [website](https://teransarathchandra.github.io/coachline/).

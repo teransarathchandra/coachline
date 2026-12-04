@@ -4,7 +4,7 @@ Each rewrite is one line of drafts.jsonl: when, which session, the draft redacte
 and the advice. The pane shows the newest one as "Not sent yet" until a prompt is sent in its session; the prompt you then send
 (the draft or the enhanced one) gets this advice instead of a second Claude call.
 """
-import hashlib, json, os, time
+import difflib, hashlib, json, os, time
 
 import coach
 
@@ -63,3 +63,32 @@ def pending(session, last_sent_ts, sent=()):
         fresh = last_sent_ts is None or float(r.get("ts", 0)) > last_sent_ts
         return r if fresh and not done.intersection(r.get("keys") or []) else None
     return None
+
+
+SENT_WINDOW = 1800     # a prompt sent this long after a rewrite, in its session, is what became of it
+SAME = 0.6             # word-sequence similarity from which a sent prompt is the rewrite, edited
+
+
+def used(hist, now=None, days=14):
+    """{"written", "sent"}: the hold rewrites of the last `days` days, and how many of them were sent, as written or edited (the
+    first prompt sent in their session within SENT_WINDOW is the rewrite or close to it). hist: coach.load_full's rows."""
+    now = time.time() if now is None else now
+    written = sent = 0
+    for r in _records():
+        ts = float(r.get("ts") or 0)
+        if now - ts > days * 86400 or ts > now: continue
+        written += 1
+        after = str((r.get("advice") or {}).get("after") or "")
+        nxt = next((t for when, _p, t, sid in sorted(hist) if sid == r.get("session") and 0 <= when - ts <= SENT_WINDOW), None)
+        if nxt is None or not after: continue
+        keys = r.get("keys") or []
+        if sha(nxt) in keys[1:] or difflib.SequenceMatcher(None, nxt.split(), after.split()).ratio() >= SAME: sent += 1
+    return {"written": written, "sent": sent}
+
+
+def used_line(u):
+    """The doctor's line, or None when no rewrite was written: when several were and none sent, how to stop them."""
+    if not u.get("written"): return None
+    line = f"hold rewrites, last 14 days: {u['written']} written \u00b7 {u['sent']} sent"
+    if u["written"] >= 5 and not u["sent"]: line += " \u00b7 none used: " + coach.py_cmd("setup.py", "--hold", "off") + " stops them"
+    return line

@@ -1,0 +1,71 @@
+{"text": "don't push", "rules": ["push"], "standing": false}
+{"text": "Do not commit anything", "rules": ["commit"], "standing": false}
+{"text": "do not push to main", "rules": []}
+{"text": "Never push to the remote.", "rules": ["push"], "standing": true}
+{"text": "never commit or push", "rules": ["commit", "push"], "standing": true}
+{"text": "Don't commit and don't push.", "rules": ["commit", "push"], "standing": false}
+{"text": "- Do not commit anything", "rules": ["commit"], "standing": false}
+{"text": "9. Do not commit anything", "rules": ["commit"], "standing": false}
+{"text": "Important: never push", "rules": ["push"], "standing": true}
+{"text": "NB: don't commit these changes", "rules": ["commit"], "standing": false}
+{"text": "please don't push", "rules": ["push"], "standing": false}
+{"text": "Never modify the original working directory, interfere with existing changes, overwrite ongoing work, or push changes to the remote repository.", "rules": ["push"], "standing": true}
+{"text": "Fix the login bug. Don't push.", "rules": ["push"], "standing": false}
+{"text": "refactor auth.py\nnever force-push", "rules": ["push"], "standing": true}
+{"text": "Do NOT push anything to origin", "rules": ["push"], "standing": false}
+{"text": "don\u2019t commit", "rules": ["commit"], "standing": false}
+{"text": "From now on, don't push.", "rules": ["push"], "standing": true}
+{"text": "Throughout this task do not commit", "rules": ["commit"], "standing": true}
+{"text": "dont push", "rules": ["push"], "standing": false}
+{"text": "Never git push.", "rules": ["push"], "standing": true}
+{"text": "don't push yet", "rules": []}
+{"text": "don't commit for now", "rules": []}
+{"text": "don't push unless the tests pass", "rules": []}
+{"text": "don't push until I say so", "rules": []}
+{"text": "Never commit or push without explicit permission", "rules": []}
+{"text": "don't push before the review", "rules": []}
+{"text": "don't commit, but do push", "rules": []}
+{"text": "never push except to my fork", "rules": []}
+{"text": "don't push if CI is red", "rules": []}
+{"text": "don't commit when tests fail", "rules": []}
+{"text": "don't push, ask me first", "rules": []}
+{"text": "should I not push?", "rules": []}
+{"text": "don't worry about pushing", "rules": []}
+{"text": "don't bother to commit", "rules": []}
+{"text": "no need to commit", "rules": []}
+{"text": "don't forget to push", "rules": []}
+{"text": "don't stop until you push", "rules": []}
+{"text": "don't need to commit this", "rules": []}
+{"text": "```\nnever push\n```", "rules": []}
+{"text": "the README says `never push to main`", "rules": []}
+{"text": "> don't push\nwhat does this mean", "rules": []}
+{"text": "push the branch", "rules": []}
+{"text": "commit and push", "rules": []}
+{"text": "can you commit this", "rules": []}
+{"text": "I don't know why the push failed", "rules": []}
+{"text": "it didn't push the tags", "rules": []}
+{"text": "why didn't you commit?", "rules": []}
+{"text": "don't delete anything", "rules": []}
+{"text": "do not remove the old files", "rules": []}
+{"text": "never delete photos", "rules": []}
+{"text": "don't touch the tests", "rules": []}
+{"text": "no", "rules": []}
+{"text": "no push hooks are configured", "rules": []}
+{"text": "the pusher never commits", "rules": []}
+{"text": "don't let the push fail", "rules": []}
+{"text": "don't make the commit message long", "rules": []}
+{"text": "don't change how push notifications work", "rules": []}
+{"text": "never use git push --force in the docs example", "rules": []}
+{"text": "Don't push the button twice in the UI", "rules": []}
+{"text": "do not push after 5pm", "rules": []}
+{"text": "don't pushhh", "rules": []}
+{"text": "Never commit secrets", "rules": []}
+{"text": "never commit API keys to the repo", "rules": []}
+{"text": "don't commit the .env file", "rules": []}
+{"text": "never push to production on a Friday", "rules": []}
+{"text": "don't commit node_modules", "rules": []}
+{"text": "Don't push the tags", "rules": []}
+{"text": "please don't commit anything you haven't tested", "rules": []}
+{"text": "Don't push anything to origin.", "rules": ["push"], "standing": false}
+{"text": "Work in a separate worktree. Never push changes to the remote repository.", "rules": ["push"], "standing": true}
+{"text": "do not commit these changes", "rules": ["commit"], "standing": false}

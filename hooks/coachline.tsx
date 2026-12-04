@@ -651,13 +651,13 @@ export const register: Register = on => {
         )
       }
       if (action === 'enter') return <Button key="whole" label="Show the whole prompt" onPress={() => update($, full, () => true)} />
-      if (action === 'proof') {
-        // the done check: the prompt that asks for proof, and its button; Use fills the box, never sends
+      if (action === 'proof' || action === 'ask') {
+        // the done check, or a receipt's finding: the follow-up prompt and its button; it fills the box, never sends
         const ask = async () => { const r = await fillBox($, text, e.surface); await update($, msg, () => r.note) }
         return (
           <Box key={`l${n}`} flexDirection="column" gap={app ? sp('xs', 0.25) : 0}>
             <Text color={app ? undefined : COLOR.task}>{text}</Text>
-            <Button key="proof" label="Ask for proof" onPress={ask} />
+            <Button key={action === 'proof' ? 'proof' : `ask${n}`} label={action === 'proof' ? 'Ask for proof' : 'Ask about it'} onPress={ask} />
           </Box>
         )
       }

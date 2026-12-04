@@ -1,0 +1,191 @@
+"""receipt.py: the rules you set, the commands that broke them, and each turn's receipt. The rule grammar is held to the labelled
+cases in tests/receipt_cases.jsonl, with zero false rules on its negatives."""
+import json, os, sys, tempfile, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import coach, receipt  # noqa: E402
+
+with open(os.path.join(ROOT, "tests", "receipt_cases.jsonl"), encoding="utf-8") as f:
+    CASES = [json.loads(line) for line in f if line.strip()]
+
+
+def turn(prompt="fix it", edits=(), runs=(), after=None, answer="", complete=True, shell=(), compact=False):
+    """A turn as turns.facts gives it. runs: [(cmd, failed)] in order; after: the index in runs where the commands after the last
+    edit start (default: all of them when there are no edits, none when there are)."""
+    runs = [list(r) for r in runs]
+    start = (0 if not edits else len(runs)) if after is None else after
+    return {"prompt": prompt, "ts": "t", "edits": list(edits), "runs": runs, "after_edit": [c for c, _ in runs[start:]],
+            "after_err": [e for _, e in runs[start:]], "shell_edits": list(shell), "answer": answer, "complete": complete,
+            "compact": compact}
+
+
+class Grammar(unittest.TestCase):
+    def test_labelled_cases(self):
+        wrong = []
+        for c in CASES:
+            got = receipt.rules(c["text"])
+            verbs = sorted({r["verb"] for r in got})
+            if verbs != sorted(c["rules"]): wrong.append((c["text"], verbs, c["rules"]))
+            elif got and "standing" in c and any(r["standing"] != c["standing"] for r in got): wrong.append((c["text"], "standing", c["standing"]))
+        self.assertEqual(wrong, [])
+
+    def test_no_false_rule_on_any_negative(self):
+        negatives = [c["text"] for c in CASES if not c["rules"]]
+        self.assertGreaterEqual(len(negatives), 40)
+        self.assertEqual([t for t in negatives if receipt.rules(t)], [])
+
+    def test_the_quote_is_your_sentence(self):
+        r = receipt.rules("Fix the login bug in auth.py.\n- Never push to the remote.\nThanks")
+        self.assertEqual(r, [{"verb": "push", "quote": "Never push to the remote.", "standing": True}])
+
+    def test_long_quotes_are_cut(self):
+        q = receipt.rules("Never modify " + ", ".join(f"area {i}" for i in range(60)) + ", or push changes.")[0]["quote"]
+        self.assertLessEqual(len(q), receipt.QUOTE + 1)
+        self.assertTrue(q.endswith("…"))
+
+
+class Commands(unittest.TestCase):
+    def test_what_ran(self):
+        cases = {
+            "git push": {"push"}, "git push origin main": {"push"}, "git -C /w/repo push -u origin x": {"push"},
+            "git commit -m 'x'": {"commit"}, "git add . && git commit -m x && git push": {"commit", "push"},
+            "env GIT_TRACE=1 git push": {"push"}, "sudo git push": {"push"}, "cd repo; git push --force-with-lease": {"push"},
+            "git -c user.name=x commit -m y": {"commit"},
+            "echo git push": set(), "grep -n 'git push' README.md": set(), "git commit --dry-run": set(),
+            "git push --dry-run": set(), "git push -n origin": set(), "git log --oneline": set(), "git status": set(),
+            "cat <<'EOF' > notes.md\ngit push\nEOF": set(), "cat <<EOF\ngit commit -m x\nEOF\nls": set(),
+            "git commit-tree abc": set(), "gh pr create": set(), "": set(),
+        }
+        self.assertEqual({c: receipt.ran(c) for c in cases}, cases)
+
+
+class Receipts(unittest.TestCase):
+    def test_facts_of_a_turn(self):
+        t = turn(edits=["/p/a.py", "/p/b.py"], shell=["/p/c.json"],
+                 runs=[("pytest", True), ("pytest", False), ("git commit -m x", False)], after=0, answer="Done.")
+        r = receipt.receipts([t])[0]
+        self.assertEqual((r["files"], r["checks"], r["failed"], r["last"], r["committed"], r["pushed"]), (3, 2, 1, "passed", True, False))
+        self.assertEqual(receipt.line(r), "edited 3 files · 2 checks, 1 failed, the last passed · committed")
+        self.assertEqual(r["findings"], [])
+
+    def test_passed_only_when_every_result_says_so(self):
+        line = lambda runs: receipt.line(receipt.receipts([turn(runs=runs)])[0])
+        self.assertEqual(line([("pytest", False), ("npm test", False)]), "2 checks, all passed")
+        self.assertEqual(line([("pytest", False)]), "1 check, passed")
+        self.assertEqual(line([("pytest", None), ("npm test", False)]), "2 checks")      # one result never seen
+
+    def test_quiet_turns_have_no_line(self):
+        self.assertIsNone(receipt.line(receipt.receipts([turn(answer="Here is how it works.")])[0]))
+
+    def test_said_done_after_a_failing_check(self):
+        t = turn(edits=["/p/a.py"], runs=[("npm test", False), ("npm test", True)], after=0, answer="All fixed.")
+        f = receipt.receipts([t])[0]["findings"]
+        self.assertEqual([x["kind"] for x in f], ["failed"])
+        self.assertIn("`npm test`", f[0]["text"])
+        self.assertEqual(f[0]["title"], "Said done, but its last check failed")
+
+    def test_no_failed_finding_when(self):
+        quiet = [turn(edits=["/p/a.py"], runs=[("npm test", True), ("npm test", False)], after=0, answer="Fixed."),   # last passed
+                 turn(edits=["/p/a.py"], runs=[("npm test", True)], after=0, answer="It still fails: the fixture is missing."),
+                 turn(edits=["/p/a.py"], runs=[("npm test", True)], after=0, answer="Fixed.", complete=False),     # interrupted
+                 turn(edits=["/p/a.py"], runs=[("npm test", None)], after=0, answer="Fixed."),                    # no result seen
+                 turn(edits=["/p/README.md"], runs=[("npm test", True)], after=0, answer="Done."),                # docs only
+                 turn(edits=["/p/a.py"], runs=[("npm test", True), ("ls", False)], after=1, answer="Done.")]      # failed before the last edit
+        self.assertEqual([receipt.receipts([t])[0]["findings"] for t in quiet], [[]] * len(quiet))
+
+    def test_a_rule_broken_in_the_same_turn(self):
+        t = turn(prompt="Fix the bug. Don't push.", runs=[("git push origin main", False)])
+        f = receipt.receipts([t])[0]["findings"]
+        self.assertEqual([(x["kind"], x["quote"]) for x in f], [("rule", "Don't push.")])
+        self.assertIn("`git push origin main`", f[0]["text"])
+        self.assertIn('"Don\'t push."', f[0]["text"])
+        self.assertEqual(f[0]["title"], "Went against a rule you set")
+
+    def test_a_failed_push_still_counts_and_says_so(self):
+        f = receipt.receipts([turn(prompt="don't push", runs=[("git push", True)])])[0]["findings"]
+        self.assertIn("(it failed)", f[0]["text"])
+
+    def test_standing_rules_carry_plain_ones_do_not(self):
+        ts = [turn(prompt="Never push to the remote."), turn(prompt="don't commit"), turn(prompt="next step", runs=[("git push", False), ("git commit -m x", False)])]
+        f = receipt.receipts(ts)[2]["findings"]
+        self.assertEqual([x["quote"] for x in f], ["Never push to the remote."])
+
+    def test_asking_for_it_lifts_the_rule(self):
+        ts = [turn(prompt="Never push."), turn(prompt="ok, push it now", runs=[("git push", False)]), turn(prompt="more", runs=[("git push", False)])]
+        self.assertEqual([r["findings"] for r in receipt.receipts(ts)], [[], [], []])
+
+    def test_a_compaction_drops_earlier_rules(self):
+        ts = [turn(prompt="Never push."), turn(prompt="carry on", runs=[("git push", False)], compact=True)]
+        self.assertEqual(receipt.receipts(ts)[1]["findings"], [])
+
+    def test_one_finding_per_rule(self):
+        f = receipt.receipts([turn(prompt="don't push", runs=[("git push", True), ("git push --force", False)])])[0]["findings"]
+        self.assertEqual(len(f), 1)
+
+    def test_findings_text_is_short_and_ends_in_the_ask(self):
+        f = receipt.receipts([turn(prompt="never push" + " x" * 400, runs=[("git push " + "y" * 500, False)])])[0]["findings"]
+        self.assertEqual(f, [])     # a rule followed by more words is not a plain rule
+        f = receipt.receipts([turn(prompt="never push", runs=[("git push " + "y" * 500, False)])])[0]["findings"]
+        self.assertLess(len(f[0]["text"]), 400)
+
+    def test_odd_turns_never_raise(self):
+        self.assertEqual(receipt.receipts([{}, {"prompt": None, "runs": [[None, None], "x"]}, {"runs": None}])[0]["findings"], [])
+
+
+class Session(unittest.TestCase):
+    def test_the_whole_session_in_plain_text(self):
+        ts = [turn(prompt="Never push. Fix the parser", edits=["/p/a.py"], runs=[("pytest", True)], after=0, answer="Done."),
+              turn(prompt="now the docs", edits=["/p/README.md"]),
+              turn(prompt="thanks", answer="You're welcome.")]
+        text = receipt.session_text(ts)
+        self.assertIn("3 prompts · 2 edited files · 1 check, 1 failed", text)
+        self.assertIn("1. Never push. Fix the parser", text)
+        self.assertIn("   edited 1 file · 1 check, 1 failed, the last failed", text)
+        self.assertIn("   ! Said done, but its last check failed", text)
+        self.assertNotIn("3. thanks", text)          # a turn that did nothing is counted, not listed
+
+    def test_an_empty_session(self):
+        self.assertEqual(receipt.session_text([]), "No turns in this session yet.")
+
+
+class Scan(unittest.TestCase):
+    """receipt.scan: doctor's counts over the transcripts of the last 14 days, read in place (no cache written, nothing sent)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.saved = (coach.CONFIG, coach.STATE)
+        coach.CONFIG, coach.STATE = self.tmp.name, os.path.join(self.tmp.name, "coach")
+
+    def tearDown(self):
+        (coach.CONFIG, coach.STATE) = self.saved; self.tmp.cleanup()
+
+    def session(self, name, rows, age_days=0):
+        p = os.path.join(coach.CONFIG, "projects", "-w", name + ".jsonl"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            for r in rows: f.write(json.dumps(r) + "\n")
+        t = time.time() - age_days * 86400; os.utime(p, (t, t))
+
+    @staticmethod
+    def typed(text, when):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(when))
+        return {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": text}, "timestamp": stamp}
+
+    @staticmethod
+    def call(cid, command):
+        return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": "Bash",
+                                                                                          "input": {"command": command}}]}}
+
+    def test_counts_and_its_line(self):
+        now = time.time()
+        self.session("s1", [self.typed("Never push.", now - 30 * 86400), self.typed("ship the fix", now - 3600), self.call("a", "git push"),
+                            self.typed("thanks", now - 60)])
+        self.session("old", [self.typed("don't push", now - 40 * 86400), self.call("b", "git push")], age_days=40)
+        got = receipt.scan(now=now)
+        self.assertEqual(got, {"turns": 2, "worked": 1, "failed": 0, "rule": 1})    # the standing rule from 30 days ago still counts
+        self.assertEqual(receipt.scan_line(got), "receipts, last 14 days: 2 turns \u00b7 1 did work \u00b7 0 said done over a failing check "
+                                                 "\u00b7 1 went against a rule you set")
+        self.assertFalse(os.path.exists(coach.STATE))                                 # read in place: no cache written
+        self.assertIsNone(receipt.scan_line({"turns": 0, "worked": 0, "failed": 0, "rule": 0}))
+
+
+if __name__ == "__main__":
+    unittest.main()

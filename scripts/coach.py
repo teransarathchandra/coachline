@@ -1013,6 +1013,11 @@ def doctor(path):
     switch(auto_open_on(), "panel opens itself at session start", "--auto-open")
     try: print("     " + gate_line(gate_stats()))
     except (OSError, ValueError) as e: print(f"warn the quiet core's numbers could not be read: {e}")
+    try:                                                   # evidence of what happened, read locally: never fails the doctor
+        import drafts, receipt
+        for ln in (drafts.used_line(drafts.used(load_full(HIST))), receipt.scan_line(receipt.scan())):
+            if ln: print("     " + ln)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e: print(f"warn the receipts could not be read: {e}")
     n, size = data_usage()
     print(f"ok   coachline data: {n} file{'s' if n != 1 else ''}, {size_text(size)} in {STATE} (wipe: {py_cmd('coach.py', '--forget', 'all')})")
     print("     open the panel by hand: " + py_cmd("watch.py"))

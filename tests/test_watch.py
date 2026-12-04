@@ -853,6 +853,78 @@ class DoneCheck(Base):
         self.assertIn("paste it as your next prompt", ui["msg"])
 
 
+class Receipts(Base):
+    """The receipt of each prompt's turn on its card: one line of facts, and a section per finding with its follow-up."""
+    def transcript(self, rows):
+        p = os.path.join(self.cfg, "projects", "-w", "s1.jsonl"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            for r in rows: f.write(json.dumps(r) + "\n")
+
+    @staticmethod
+    def user(text):
+        return {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": text}, "timestamp": "2026-12-03T10:00:00.000Z"}
+
+    @staticmethod
+    def call(cid, name, **inp):
+        return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+
+    @staticmethod
+    def result(cid, err):
+        return {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "is_error": err}]}}
+
+    @staticmethod
+    def say(text): return {"type": "assistant", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
+
+    def test_each_prompt_gets_its_own_turns_receipt(self):
+        history(self.cfg, [("s1", "/w", SOLID), ("s1", "/w", VAGUE + ". Don't push.")])
+        self.transcript([self.user(SOLID), self.call("a", "Edit", file_path="/w/src/a.py"), self.call("b", "Bash", command="pytest"),
+                         self.result("b", False), self.say("Done."),
+                         self.user(VAGUE + ". Don't push."), self.call("c", "Bash", command="git push"), self.result("c", False), self.say("ok")])
+        st = watch.build(self.path, session="s1")
+        first, second = (e.get("receipt") for e in st["entries"])
+        self.assertEqual((first["files"], first["checks"], first["findings"]), (1, 1, []))
+        self.assertTrue(second["pushed"])
+        self.assertEqual([f["kind"] for f in second["findings"]], ["rule"])
+
+    def test_history_and_the_transcript_may_differ_in_punctuation(self):
+        typed = '<\\pasted_content id="1"> Fix the parser in **src/p.py** please, then run the tests'
+        history(self.cfg, [("s1", "/w", typed.replace("\\", ""))])          # history drops the backslash the transcript keeps
+        self.transcript([self.user(typed), self.call("a", "Edit", file_path="/w/src/p.py"), self.say("Done.")])
+        self.assertEqual(watch.build(self.path, session="s1")["entries"][0]["receipt"]["files"], 1)
+
+    def test_no_transcript_no_receipt(self):
+        history(self.cfg, [("s1", "/w", SOLID)])
+        self.assertNotIn("receipt", watch.build(self.path, session="s1")["entries"][0])
+
+    RULE = {"kind": "rule", "title": "Went against a rule you set", "quote": "Don't push.", "verb": "push", "command": "git push",
+            "text": 'You ran `git push`, but I said: "Don\'t push." What did it push, and to where? Don\'t push again unless I ask.'}
+
+    def test_the_card_shows_the_facts_and_each_finding(self):
+        history(self.cfg, [("s1", "/w", SOLID)])
+        st = watch.build(self.path, session="s1"); e = st["entries"][0]
+        e["receipt"] = {"files": 2, "checks": 1, "failed": 0, "passed": 1, "last": "passed", "committed": False, "pushed": True,
+                        "findings": [self.RULE]}
+        ui = watch.new_ui()
+        pane = watch.card_lines(st, ui, 0, e, 80, acts=True)
+        self.assertIn(("info", "bluedim", "Receipt · edited 2 files · 1 check, passed · pushed", "", None), pane)
+        self.assertIn(("bad", "head", "Went against a rule you set", "", None), pane)
+        self.assertIn(("bad", "task", self.RULE["text"], "", "ask"), pane)
+        panel = watch.card_lines(st, ui, 0, e, 80)
+        self.assertEqual([l[3:] for l in panel if l[1] == "head" and l[0] == "bad"], [("v Copy", "ask")])
+        copied = []
+        class IO:
+            def copy(self, t): copied.append(t); return "pbcopy"
+        watch.handle(ui, st, "v", io=IO())
+        self.assertEqual(copied, [self.RULE["text"]])          # no done check here: v copies the finding's follow-up
+
+    def test_a_quiet_turn_adds_nothing(self):
+        history(self.cfg, [("s1", "/w", SOLID)])
+        st = watch.build(self.path, session="s1"); e = st["entries"][0]
+        before = watch.card_lines(st, watch.new_ui(), 0, e, 80, acts=True)
+        e["receipt"] = {"files": 0, "checks": 0, "failed": 0, "passed": 0, "last": None, "committed": False, "pushed": False, "findings": []}
+        self.assertEqual(watch.card_lines(st, watch.new_ui(), 0, e, 80, acts=True), before)
+
+
 class WebIO:
     def __init__(self): self.marks, self.researched, self.copied = [], [], []
     def mark(self, iid, status): self.marks.append((iid, status)); return memory.mark(iid, status)
