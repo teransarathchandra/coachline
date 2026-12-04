@@ -92,6 +92,11 @@ class Library(Base):
         self.worked(GOOD)
         self.assertIsNone(library.match(GOOD, self.proj))
 
+    def test_a_prompt_saved_under_older_redaction_is_still_itself(self):
+        old = "fix the checkout total in /Users/alice/shop/src/cart.ts so the discount applies before tax on every page"
+        coach.write_json(os.path.join(self.state, "library.json"), {"items": [{"id": "a", "project": self.proj, "text": old, "uses": 2}]})
+        self.assertIsNone(library.match(old, self.proj))              # Use put it in the box as saved: nothing new to say
+
     def test_short_commands_and_secrets(self):
         self.assertFalse(library.candidate("add pagination to the orders table with 25 rows", self.proj))       # 11 words
         self.assertFalse(library.candidate("/frontend-design " + GOOD, self.proj))

@@ -174,7 +174,8 @@ def match(draft, project):
     for e in _items(LIB):
         p = e.get("project", "")
         if p != project and (e.get("off") or private.setdefault(p, coach.llm_off(p)) or project and not mine & set(e.get("stack", []))): continue
-        if e.get("text") == same: continue           # the saved prompt itself (just put in the box by Use): nothing new to say
+        if same in (e.get("text"), coach.redact(e.get("text", ""))): continue    # the saved prompt itself (put in the box by Use),
+                                                                                  # saved under older redaction rules too: nothing new
         ew = words(e.get("text", ""))
         if len(ew) < MIN_CONTENT: continue
         j = len(w & ew) / len(w | ew)

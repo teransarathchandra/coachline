@@ -30,6 +30,10 @@ class Redaction(unittest.TestCase):
         for text, secret in self.SECRETS:
             self.assertNotIn(secret, coach.redact(text), text)
 
+    def test_pgp_private_key_blocks(self):
+        t = "use this key\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBFz0abc\n=Xy12\n-----END PGP PRIVATE KEY BLOCK-----\nnow sign the release"
+        self.assertEqual(coach.redact(t), "use this key\n<private-key>\nnow sign the release")
+
     def test_home_paths_lose_the_user_name(self):
         self.assertEqual(coach.redact("open /Users/alice/work/app.py"), "open ~/work/app.py")
         self.assertEqual(coach.redact("see /home/bob/x"), "see ~/x")
@@ -62,6 +66,9 @@ class Modes(Base):
     def test_appended_files_are_private(self):
         p = os.path.join(self.state, "x.jsonl"); coach.append_line(p, "{}")
         self.assertEqual(mode(p), 0o600)
+
+    def test_a_drafted_skill_is_private(self):
+        self.assertEqual(mode(coach.draft("deploy the app", 4, "deploy the app to staging")), 0o600)
 
     def test_written_json_is_private(self):
         p = os.path.join(self.state, "y.json"); coach.write_json(p, {})
