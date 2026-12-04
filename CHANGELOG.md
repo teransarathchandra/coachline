@@ -2,7 +2,9 @@
 
 All notable changes to coachline. Versions follow [semantic versioning](https://semver.org); the version lives in `.claude-plugin/plugin.json`.
 
-## Unreleased
+## 0.19.0 (2026-12-04)
+
+Proof and handoff: hand a thread to the next session, prove work is done before you move on, and see how many turns were wasted each week.
 
 - **Hold rewrite** (`/coach hold rewrite`): the first Enter does not start Claude; your prompt goes back in the box while Claude writes a better version, which lands in the box with its `[ASK: …]` gaps in bold and in the panel as **Not sent yet**. The next Enter sends what the box holds. Short replies, commands, prompts with an image and prompts sent while Claude works go straight through. The sent prompt is not analysed a second time. It works with Claude analysis on or off (turning it on is your yes to Claude seeing each prompt); a project in `llm-off.txt` holds vague prompts only.
 

@@ -643,6 +643,39 @@
   </div>
 </section>
 
+<section class="k" id="k-proof" aria-labelledby="h-proof">
+  <div class="wrap k-grid">
+    <div class="k-copy">
+      <div class="k-head"><span class="cap ghost k-cap" aria-hidden="true">&#10003;</span>
+      <h2 id="h-proof" tabindex="-1">Finish the work, and know it</h2></div>
+      <p>Hand a thread to the next session, prove work is done before you move on, and see how many turns were wasted.</p>
+      <ul>
+        <li><b>Hand off</b> writes the next session's prompt: goal, decisions, open items, files touched, next step. The next session in this folder offers it as a <b>Continue</b> card.</li>
+        <li><b>Prove it</b> finds the command that proves work is done here, such as <code>npm test</code>, and <b>Add the check</b> puts it in your prompt. It never runs it.</li>
+        <li>When a turn edited files and said done without running anything, its card says so, and <b>Ask for proof</b> fills the box.</li>
+        <li>The pane counts wasted turns each week. <code>/coach stats</code> prints the last 8 weeks. All on your machine.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="chrome"><div class="chrome-bar"><span>Claude Code · coachline pane</span><span class="chrome-tag">illustration</span></div>
+        <div class="box" role="img"
+             aria-label="Illustration: a prompt's card says it edited files and said done, but ran no check after, with an Ask for proof button and the line: Prove it works: run npm test and show me the output. Below it, the pane's footer reads: this week: 3 wasted turns, down 40 percent.">
+          <div class="pcard improve" aria-hidden="true">
+            <div class="pcard-head"><span style="white-space:normal">Edited files and said done, but ran no check after</span><span class="pbtns"><span class="pbtn">Ask for proof</span></span></div>
+            <div class="pcard-text">Prove it works: run `npm test` and show me the output.</div>
+          </div>
+          <div class="pcard" aria-hidden="true">
+            <div class="pcard-head"><span style="white-space:normal">Continue from 3 Dec: CSV export on the orders page</span><span class="pbtns"><span class="pbtn">Use</span></span></div>
+            <div class="pcard-text">Goal: add CSV export to the orders page. Next: wire the Export button to /api/orders.csv. Done when the orders e2e test passes.</div>
+          </div>
+          <div class="tail" aria-hidden="true">this week: 3 wasted turns (&#8722;40%)</div>
+        </div>
+      </div>
+      <figcaption>Illustration of the Claude Code pane, with the messages coachline shows.</figcaption>
+    </figure>
+  </div>
+</section>
+
 <section class="watch" id="watch" aria-labelledby="h-watch">
   <div class="wrap">
     <h2 id="h-watch">Watch it work</h2>
