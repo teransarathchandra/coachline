@@ -33,6 +33,7 @@ import discover
 import drafts
 import library
 import memory
+import receipt
 import review
 
 POSIX_KEYS = {"[A": "up", "[B": "down", "[5~": "pgup", "[6~": "pgdn", "[H": "home", "[F": "end", "[1~": "home", "[4~": "end",
@@ -242,12 +243,43 @@ def build(path, session=None, notice=True, folder=None):
         import turns
         p = turns.proof(cur, folder or here)
         if p: st["entries"][-1]["proof"] = p
+        attach_receipts(st["entries"], cur)
     st["research_paused"] = discover.paused_until() if st["ai"] else None
     st["insights"] = insights(st["entries"], rows, L)
     st["evidence"] = coach.evidence_line(rows)
     st["library"] = library.entries(library.scope(here))[:50]
     st["notice"] = coach.notice(cur) if notice and cur else None
     return st
+
+
+def _turn_key(text):
+    """A prompt as history and the transcript both hold it: redacted, paste markers gone, only its letters and digits (history and the
+    transcript differ in escapes and spacing), the first 40."""
+    return re.sub(r"[\W_]+", "", coach.redact(coach.PASTE.sub(" ", text or "")).lower())[:40]
+
+
+LOOKAHEAD = 3     # an entry's turn is at most this many turns on from the last one matched (a prompt history has and the transcript lost)
+
+
+def attach_receipts(entries, session):
+    """Each entry's turn receipt (receipt.receipts), matched to the session's turns in order: an entry takes the next turn whose key is
+    its own (one held back entirely as a paste, with no key, takes the next turn). A command (/clear) is never a turn. Evidence is a
+    bonus: never raises."""
+    import receipt, turns
+    try:
+        ts = turns.facts(session)["turns"]
+        rs = receipt.receipts(ts)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return
+    keys, j = [_turn_key(t.get("prompt")) for t in ts], 0
+    for e in entries:
+        if e["text"].lstrip().startswith("/"): continue
+        k = _turn_key(e["text"])
+        cut = bool(coach.PASTE.search(e["text"])) and len(k) >= 4      # history shows a paste's marker, the transcript its text
+        hit = next((i for i in range(j, min(len(ts), j + LOOKAHEAD)) if keys[i] == k or (cut and keys[i].startswith(k))), None)
+        if hit is None and not k and j < len(ts): hit = j
+        if hit is None: continue
+        e["receipt"] = rs[hit]; j = hit + 1
 
 
 def entry_for(ts, proj, text, gap, rec, mem, key):
@@ -329,6 +361,13 @@ def card_lines(st, ui, i, e, iw, acts=False, meter_cells=True):
     cut = len(pl) > 5 or dw(pl[0]) > 5 * MAX_WIDTH         # the second: unwrapped for a pane that wraps it, about five lines' worth
     if cut: pl = pl[:5]; pl[-1] = clip(pl[-1] + " ", min(iw, 5 * MAX_WIDTH) - 1) + "…"
     out += [("prompt", "prompt", w, "", None) for w in pl] + ([("prompt", "meta", "Enter shows the whole prompt", "", "enter")] if cut else [])
+    rc = e.get("receipt")
+    facts = receipt.line(rc) if rc else None
+    if facts: out += [("info", "bluedim", w, "", None) for w in wrap("Receipt \u00b7 " + facts, iw)]
+    for f in (rc or {}).get("findings") or []:      # what the turn did that you'd want to know: its follow-up fills the box (v copies)
+        out += [("", "blank", "", "", None), ("bad", "head", f["title"], "" if acts else "v Copy", None if acts else "ask")]
+        # the pane fills the box with the line's own text: one line there, however long
+        out += [("bad", "task", f["text"], "", "ask")] if acts else [("bad", "task", w, "", None) for w in wrap(f["text"], iw)]
     if e.get("proof"):          # the done check: the pane module draws its Ask for proof button on the text line; this panel copies (v)
         out += [("", "blank", "", "", None), ("info", "head", "Edited files and said done, but ran no check after",
                                                "" if acts else "v Copy", None if acts else "proof")]
@@ -764,10 +803,12 @@ def handle(ui, st, key, io=None):
         ui["mouse"] = not ui["mouse"]; ui["emit"] = MOUSE_ON if ui["mouse"] else MOUSE_OFF
         ui["msg"] = "mouse on: wheel scrolls, click selects (m turns it off)" if ui["mouse"] else "mouse off: select and copy text with the mouse (m turns it on)"
         return False
-    if key == "proof":
-        if e is None or not e.get("proof"): ui["msg"] = "nothing to prove here: the done check speaks after a turn that edited files and said done"
+    if key in ("proof", "ask"):
+        found = ((e or {}).get("receipt") or {}).get("findings") or []
+        text = e["proof"]["text"] if e and e.get("proof") else found[0]["text"] if found else None
+        if text is None: ui["msg"] = "nothing to ask here: the done check and the receipt speak after a turn that needs it"
         else:
-            m = io.copy(e["proof"]["text"])
+            m = io.copy(text)
             ui["msg_kind"] = "ok" if m else "bad"
             ui["msg"] = "copied: paste it as your next prompt" if m else "no clipboard available here: select the text instead"
         return False

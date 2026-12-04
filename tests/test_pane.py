@@ -442,6 +442,49 @@ class DoneCheck(unittest.TestCase):
         rows = coach.outcomes(1)
         self.assertEqual([(r["kind"], r["key"], r["head"]) for r in rows], [("unproven", "2026-12-03T10:00:00.000Z", "fix the parser for")])
 
+    def rows(self, rows):
+        d = os.path.join(self.cfg, "projects", "-w"); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "s1.jsonl"), "w", encoding="utf-8") as f:
+            for r in rows: f.write(json.dumps(r) + "\n")
+
+    @staticmethod
+    def call(cid, name, **inp):
+        return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+
+    @staticmethod
+    def result(cid, err):
+        return {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "is_error": err}]}}
+
+    def typed(self, text):
+        return {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": text}, "timestamp": "2026-12-03T10:00:00.000Z"}
+
+    def test_with_no_done_check_the_tab_gets_the_turns_finding(self):
+        js = self.project("web", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+        self.rows([self.typed("fix the parser. Never push."), self.call("a", "Edit", file_path=os.path.join(js, "a.js")),
+                   self.call("b", "Bash", command="npm test"), self.result("b", True), self.call("c", "Bash", command="git push"),
+                   self.result("c", False)])
+        got = self.proof(json.dumps({"answer": "All fixed.", "aborted": False}), "--project", js)
+        self.assertEqual(got["text"].split(",")[0], "Your last check")            # the failed check comes first
+        self.assertEqual((got["key"], got["check"], got["prompt"]), ("2026-12-03T10:00:00.000Z:failed", None, "fix the parser. Never push."))
+        self.assertEqual([r["kind"] for r in coach.outcomes(1)], ["unproven"])     # said done over a failing check: a wasted turn
+        stopped = self.proof(json.dumps({"answer": "All fixed.", "aborted": True}), "--project", js)
+        self.assertTrue(stopped["text"].startswith("You ran `git push`"))          # stopped: no claim, but the push happened
+
+    def test_a_clean_turn_gives_null(self):
+        self.rows([self.typed("explain the parser"), self.call("a", "Bash", command="git log"), self.result("a", False)])
+        self.assertIsNone(self.proof(json.dumps({"answer": "It reads tokens.", "aborted": False})))
+
+    def test_the_session_receipt(self):
+        import contextlib, io
+        self.rows([self.typed("fix the parser. Never push."), self.call("c", "Bash", command="git push"), self.result("c", False)])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): self.assertEqual(pane.main(["--receipt", "--session", "s1"]), 0)
+        self.assertIn("Receipt of this session: 1 prompt", out.getvalue())
+        self.assertIn("! Went against a rule you set", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): self.assertEqual(pane.main(["--receipt", "--session", "nope"]), 0)
+        self.assertEqual(out.getvalue().strip(), "No turns in this session yet.")
+
 
 class Actions(unittest.TestCase):
     def test_enhance_starts_one_background_analysis(self):

@@ -69,6 +69,54 @@ class Read(Base):
         self.assertEqual(t[0]["edits"], ["/p/a.py", "/p/b.py", "/p/n.ipynb"])
         self.assertEqual(t[0]["after_edit"], ["npm test", "go test ./...", "cargo test", "make"])
 
+    def test_each_commands_failure_shell_edits_and_compactions(self):
+        def run(cid, command):
+            return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": cid, "name": "Bash", "input": {"command": command}}]}}
+
+        def result(cid, err=None, **extra):
+            b = {"type": "tool_result", "tool_use_id": cid, "content": "x"}
+            if err is not None: b["is_error"] = err
+            return dict({"type": "user", "message": {"role": "user", "content": [b]}}, **extra)
+        self.write([user("go"), run("a", "pytest"), result("a", True), tool("Edit", file_path="/p/a.py"),
+                    run("b", "pytest"), result("b", False), run("c", "sed -i s/x/y/ b.json"),
+                    result("c", None, toolUseResult={"bashEditDiff": {"changedFiles": ["/p/b.json", 7], "files": []}}),
+                    run("d", "git push"), say("Done."),
+                    {"type": "system", "subtype": "compact_boundary"}, user("next", ts="2026-12-03T10:05:00.000Z"), say("ok")])
+        t = turns.read("s1")
+        self.assertEqual(t[0]["runs"], [["pytest", True], ["pytest", False], ["sed -i s/x/y/ b.json", None], ["git push", None]])
+        self.assertEqual(t[0]["after_edit"], ["pytest", "sed -i s/x/y/ b.json", "git push"])
+        self.assertEqual(t[0]["after_err"], [False, None, None])
+        self.assertEqual(t[0]["shell_edits"], ["/p/b.json"])
+        self.assertEqual(t[0]["edits"], ["/p/a.py"])                 # the done check's edits stay the edit tools'
+        self.assertEqual((t[0]["compact"], t[1]["compact"]), (False, True))
+
+    def test_declined_calls_failed_edits_late_results_and_compactions_inside_a_turn(self):
+        def call(cid, name, **inp):
+            return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+
+        def result(cid, err, content="x", **extra):
+            return dict({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "is_error": err,
+                                                                                    "content": content}]}}, **extra)
+        no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        self.write([user("go"), call("a", "Bash", command="npm test"), result("a", True, [{"type": "text", "text": no}]),
+                    call("e1", "Edit", file_path="/p/a.py"), result("e1", True, "String to replace not found"),
+                    call("e2", "Edit", file_path="/p/b.py"), result("e2", False),
+                    call("b", "Bash", command="pytest"), result("b", True), call("s", "Bash", command="sed -i x b"),
+                    result("s", False, toolUseResult={"bashEditDiff": {"changedFiles": ["/p/b.py"]}}),
+                    {"type": "system", "subtype": "compact_boundary"}, call("c", "Bash", command="git push"),
+                    user("next", ts="2026-12-03T10:05:00.000Z"), result("c", True)])
+        t = turns.read("s1")[0]
+        self.assertEqual(t["runs"], [["npm test", None], ["pytest", True], ["sed -i x b", False], ["git push", True]])   # declined: no result
+        self.assertEqual(t["failed_edits"], ["/p/a.py"])
+        self.assertEqual((t["shell_edit_at"], t["compact_at"]), (2, 3))
+        self.assertEqual(t["shell_edits"], ["/p/b.py"])
+
+    def test_a_result_for_another_turns_call_is_ignored(self):
+        self.write([user("go"), {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "zz", "is_error": True}]}},
+                    say("ok")])
+        self.assertEqual(turns.read("s1")[0]["runs"], [])
+
     def test_odd_rows_and_no_transcript(self):
         self.assertEqual(turns.read("nope"), [])
         self.write(["{not json", json.dumps([1]), json.dumps({"type": "assistant", "message": "x"}), json.dumps(user("go")),
@@ -128,6 +176,21 @@ class Facts(Base):
             json.dump({"turns": [{"prompt": f"connect to {self.SECRET}", "ts": "", "edits": [], "after_edit": [], "answer": "Done.",
                                   "complete": True}], "files": [], "key": key}, f)
         self.assertNotIn("hunter2", json.dumps(turns.facts("s1")))
+
+    def test_every_command_is_redacted_too(self):
+        self.write([user("go"), tool("Bash", command=f"psql {self.SECRET}"), tool("Edit", file_path="/p/a.py"), say("Done.")])
+        t = turns.facts("s1")["turns"][0]
+        self.assertEqual(len(t["runs"]), 1)
+        self.assertNotIn("hunter2", json.dumps(t))
+
+    def test_a_cache_of_the_older_shape_is_read_again(self):
+        self.write([user("go"), tool("Bash", command="pytest"), say("Done.")])
+        key = [[self.path, os.path.getsize(self.path), os.stat(self.path).st_mtime_ns]]
+        with open(os.path.join(coach.STATE, "turns-s1.json"), "w", encoding="utf-8") as f:     # 0.20: redacted, no runs
+            json.dump({"turns": [{"prompt": "go", "ts": "", "edits": [], "after_edit": ["pytest"], "answer": "Done.", "complete": True}],
+                       "files": [], "key": key, "redacted": True}, f)
+        self.assertIsNone(turns.cached("s1"))
+        self.assertEqual(turns.facts("s1")["turns"][0]["runs"], [["pytest", None]])
         self.assertNotIn("hunter2", json.dumps(turns.cached("s1")))
 
     def test_sweep_removes_caches_written_before_redaction(self):

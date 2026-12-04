@@ -156,5 +156,37 @@ class Drafts(unittest.TestCase):
         self.assertIsNone(drafts.pending("s2", None))
 
 
+class Used(unittest.TestCase):
+    """drafts.used: how many hold rewrites of the last days were sent, as written or edited (doctor's evidence line)."""
+    setUp, tearDown = Drafts.setUp, Drafts.tearDown
+    NOW = 1_800_000_000.0
+
+    def draft(self, ts, session, after):
+        coach.append_line(coach.DRAFTS, json.dumps({"ts": ts, "session": session, "text": "x", "keys": [drafts.sha("x"), drafts.sha(after)],
+                                                    "advice": {"after": after}}))
+
+    def test_written_and_sent(self):
+        long = "Rework the tax calculation in src/invoice/tax.py so each region has its own rule, then run pytest tests/test_tax.py."
+        self.draft(self.NOW - 600, "s1", long)                             # sent as written
+        self.draft(self.NOW - 500, "s2", long)                             # sent edited
+        self.draft(self.NOW - 400, "s3", long)                             # the person sent their own words
+        self.draft(self.NOW - 300, "s4", long)                             # nothing sent after it
+        self.draft(self.NOW - 20 * 86400, "s5", long)                      # too old
+        hist = [(self.NOW - 590, "/w", long, "s1"), (self.NOW - 490, "/w", long.replace("then run", "and afterwards run"), "s2"),
+                (self.NOW - 390, "/w", "keep going", "s3"), (self.NOW - 20 * 86400 + 5, "/w", long, "s5")]
+        self.assertEqual(drafts.used(hist, now=self.NOW), {"written": 4, "sent": 2})
+
+    def test_a_sent_prompt_long_after_is_not_the_rewrite(self):
+        self.draft(self.NOW - 7200, "s1", "Fix the parser in src/p.py")
+        self.assertEqual(drafts.used([(self.NOW - 10, "/w", "Fix the parser in src/p.py", "s1")], now=self.NOW), {"written": 1, "sent": 0})
+
+    def test_the_doctor_line(self):
+        self.assertIsNone(drafts.used_line({"written": 0, "sent": 0}))
+        self.assertEqual(drafts.used_line({"written": 3, "sent": 1}), "hold rewrites, last 14 days: 3 written \u00b7 1 sent")
+        line = drafts.used_line({"written": 13, "sent": 0})
+        self.assertTrue(line.startswith("hold rewrites, last 14 days: 13 written \u00b7 0 sent \u00b7 none used: "))
+        self.assertIn("--hold off", line)
+
+
 if __name__ == "__main__":
     unittest.main()
