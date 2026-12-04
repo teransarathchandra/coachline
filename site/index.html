@@ -653,6 +653,7 @@
         <li><b>Hand off</b> writes the next session's prompt: goal, decisions, open items, files touched, next step. The next session in this folder offers it as a <b>Continue</b> card.</li>
         <li><b>Prove it</b> finds the command that proves work is done here, such as <code>npm test</code>, and <b>Add the check</b> puts it in your prompt. It never runs it.</li>
         <li>When a turn edited files and said done without running anything, its card says so, and <b>Ask for proof</b> fills the box.</li>
+        <li><b>Your asks</b>: what you asked for that a session can show (a branch, a push, a pull request, the tests, a file to update) and what you ruled out (no merge, never main) are held against what it did. When Claude says done and something isn't seen, the card says which. <code>/coach brief</code> prints it for your pull request.</li>
         <li>The pane counts wasted turns each week. <code>/coach stats</code> prints the last 8 weeks. All on your machine.</li>
       </ul>
     </div>
