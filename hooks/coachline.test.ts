@@ -1514,3 +1514,24 @@ test('the card\'s done check has an Ask for proof button that fills the box', as
   expect(w.fills).toEqual([PROOF.text])
   await ui.unmount()
 })
+
+const WASTED = 'this week: 3 wasted turns (−40%)'
+for (const [where, entries] of [['a thread', [ENTRY]], ['a fresh session', []]] as const) {
+  test(`the wasted-turn line shows under ${where}`, async ($, on) => {
+    handoffWorld(on, STATE({ entries, wasted: WASTED }))
+    await $.session.start(START)
+    await settle()
+    const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+    expect(await ui.find({ type: 'Text', text: WASTED })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('no wasted line when the tick has none', async ($, on) => {
+  handoffWorld(on, STATE({ entries: [ENTRY], wasted: null }))
+  await $.session.start(START)
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'coachline', surface: 'terminal', component: 'Pane', requestId: 'coachline', props: {} as never })
+  expect(await ui.find({ type: 'Text', text: /wasted turn/ }).catch(() => undefined)).toBeUndefined()
+  await ui.unmount()
+})

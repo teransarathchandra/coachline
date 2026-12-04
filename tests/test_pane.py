@@ -38,6 +38,16 @@ class Tick(unittest.TestCase):
     def tick(self, session="s1", now=None):
         return pane.tick(session, width=80, io=self.io, now=now)
 
+    def test_the_tick_carries_the_wasted_line(self):
+        import wasted
+        history(self.cfg, [("s1", "p", SOLID)])
+        self.assertEqual(self.tick()["wasted"], wasted.line(coach.load_full(coach.HIST)))
+        now = time.time()
+        with open(coach.HIST, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"display": SOLID, "timestamp": str(int((now - 60) * 1000)), "project": "p", "sessionId": "s1"}) + "\n")
+        coach.record_outcome("aborted", SOLID, now=now - 30)
+        self.assertEqual(self.tick()["wasted"], "this week: 1 wasted turn")
+
     def test_the_claude_code_pane_shows_the_meter(self):
         history(self.cfg, [("s1", "p", SOLID)])
         head = self.tick()["entries"][0]["lines"][0]

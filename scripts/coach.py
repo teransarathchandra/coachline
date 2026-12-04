@@ -869,6 +869,7 @@ if __name__ == "__main__":
     ap.add_argument("--doctor", action="store_true"); ap.add_argument("--show", action="store_true", help="list rejection-rule hits")
     ap.add_argument("--bg-rewrite", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--key", help=argparse.SUPPRESS); ap.add_argument("--copy", action="store_true", help="with --coach: copy the enhanced prompt to the clipboard")
+    ap.add_argument("--stats", action="store_true", help="wasted turns per week, the last 8 weeks")
     ap.add_argument("--forget", metavar="all|outcomes|library", help="delete what coachline keeps (all: except your settings and llm-off.txt)")
     a = ap.parse_args()
     if a.forget is not None:
@@ -877,6 +878,9 @@ if __name__ == "__main__":
         print(f"removed {len(gone)} files ({size_text(before - data_usage()[1])})" + ("; kept your settings and llm-off.txt" if a.forget == "all" else ""))
     elif a.bg_rewrite:
         if a.key: bg_rewrite(a.history, a.key)
+    elif a.stats:
+        import wasted
+        print("\n".join(wasted.table(load_full(a.history))))
     elif a.doctor: doctor(a.history)
     elif a.coach: coach(a.history, llm=not a.no_llm, copy=a.copy)
     else:

@@ -88,6 +88,33 @@ class Wasted(Base):
         self.assertEqual([(x["start"], x["prompts"], x["interrupted"]) for x in w],
                          [(NOW - 7 * DAY, 10, 1), (NOW - 14 * DAY, 0, 0), (NOW - 21 * DAY, 4, 2)])
 
+    def test_the_stats_table(self):
+        import handoff
+        self.assertEqual(wasted.table([], 8, NOW), ["no prompts in the last 8 weeks"])
+        self.out("aborted", NOW - DAY); self.out("unproven", NOW - 2 * DAY); self.out("corrected", NOW - 15 * DAY)
+        rows = self.week(NOW - 6 * DAY, 10, "b") + self.week(NOW - 20 * DAY, 4, "a")
+        t = wasted.table(rows, 3, NOW)
+        self.assertEqual(t[0], "Wasted turns per week, newest first (local only):")
+        self.assertEqual(t[1:], [
+            f"week of {handoff.day(NOW - 7 * DAY)}  prompts 10  wasted 2  interrupted 1  corrected 0  unproven 1  re-explained 0  rate 20%",
+            f"week of {handoff.day(NOW - 14 * DAY)}  prompts 0  wasted 0  interrupted 0  corrected 0  unproven 0  re-explained 0  rate -",
+            f"week of {handoff.day(NOW - 21 * DAY)}  prompts 4  wasted 1  interrupted 0  corrected 1  unproven 0  re-explained 0  rate 25%"])
+
+    def test_coach_stats_prints_the_table(self):
+        import subprocess, sys, time
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cfg = os.path.dirname(self.state); hist = os.path.join(cfg, "history.jsonl")
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": cfg, "PYTHONIOENCODING": "utf-8"}
+        run = lambda: subprocess.run([sys.executable, os.path.join(root, "scripts", "coach.py"), "--stats", "--history", hist],
+                                     capture_output=True, env=env, text=True, encoding="utf-8")
+        r = run(); self.assertEqual((r.returncode, r.stdout.strip()), (0, "no prompts in the last 8 weeks"), r.stderr)
+        with open(hist, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"display": "add the export button to the report", "timestamp": str(int((time.time() - 3600) * 1000)),
+                                "project": "/w", "sessionId": "s"}) + "\n")
+        out = run().stdout.splitlines()
+        self.assertEqual(len(out), 9)
+        self.assertIn("prompts 1  wasted 0", out[1])
+
 
 if __name__ == "__main__":
     unittest.main()

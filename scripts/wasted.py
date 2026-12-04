@@ -86,3 +86,15 @@ def weeks(rows, n=8, now=None):
     now = time.time() if now is None else now
     outs = coach.outcomes(n * 7 + 1, now)
     return [dict(count(rows, now - (i + 1) * WEEK, now - i * WEEK, outs), start=now - (i + 1) * WEEK) for i in range(n)]
+
+
+def table(rows, n=8, now=None):
+    """/coach stats: a header and one line per week, newest first; one line when there were no prompts in those n weeks."""
+    ws = weeks(rows, n, now)
+    if not any(w["prompts"] for w in ws): return [f"no prompts in the last {n} weeks"]
+    out = ["Wasted turns per week, newest first (local only):"]
+    for w in ws:
+        rate = f"{round(100 * w['total'] / w['prompts'])}%" if w["prompts"] else "-"
+        out.append(f"week of {handoff.day(w['start'])}  prompts {w['prompts']}  wasted {w['total']}  interrupted {w['interrupted']}  "
+                   f"corrected {w['corrected']}  unproven {w['unproven']}  re-explained {w['reexplained']}  rate {rate}")
+    return out

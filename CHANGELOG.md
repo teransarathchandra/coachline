@@ -10,6 +10,7 @@ All notable changes to coachline. Versions follow [semantic versioning](https://
 
 - **Prove it**: coachline finds the command that proves work done in the project the thread works in (its test, else typecheck, else build). The line under the prompt box shows it (`· check: npm test`) for a draft that doesn't say how to check, **Add the check** in the pane appends it to the draft, and hold rewrite's better prompt carries it. It is never run.
 - **The done check**: after a turn that edited files, said it was done or fixed, and ran no test, build or run command after its last edit, the prompt's card says so and **Ask for proof** fills the box with a prompt that asks for the check's output; in the terminal it is also the Tab suggestion in the empty box, once per turn. The standalone panel shows it too (`v` copies). Nothing is held or sent.
+- **Wasted turns**: coachline counts turns you interrupted, follow-ups saying the last answer missed (now also "you didn't understand", "that's not what I asked", "still not working", "that didn't work", "wrong file"), turns the done check flagged, and new sessions that explain again a task from the last 7 days. The Claude Code pane shows *this week: 3 wasted turns (−40%)*, and `/coach stats` prints the last 8 weeks. Local only
 
 ## 0.18.0 (2026-10-22)
 

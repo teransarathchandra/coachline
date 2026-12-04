@@ -555,6 +555,7 @@ export const register: Register = on => {
       err ? <Text key="err" color={app ? 'error' : 'red'}>{err}</Text> : null,
       note ? <Text key="msg" dimColor>{note}</Text> : null,
       s.notice && !s.entries.length ? <Text key="notice" dimColor>{s.notice}</Text> : null,
+      s.wasted ? <Text key="wasted" dimColor size={app ? 'footnote' : undefined}>{s.wasted}</Text> : null,
     ]
     if (!s.entries.length && !s.unsent) {
       const ho = s.handoffs
