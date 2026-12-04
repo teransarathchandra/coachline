@@ -27,7 +27,8 @@ def _close(a, b):
 
 def _from_library(text, folder):
     same = coach.redact(text.strip())
-    return any(e.get("text") == same for e in library.entries(folder)) or library.match(text, folder) is not None
+    return any(same in (e.get("text"), coach.redact(e.get("text", ""))) for e in library.entries(folder)) or \
+        library.match(text, folder) is not None
 
 
 RESUMED = re.compile(r"^/(resume|continue)\b", re.I)

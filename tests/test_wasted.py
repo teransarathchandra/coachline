@@ -63,6 +63,11 @@ class Wasted(Base):
         coach.write_json(os.path.join(self.state, "library.json"), {"items": [{"id": "a", "project": "/w", "text": P, "uses": 3}]})
         self.assertEqual(self.again(), [])                                                           # a saved Library prompt
 
+    def test_a_library_prompt_saved_under_older_redaction_is_not_re_explained(self):
+        old = P + " in /Users/alice/shop/src/cart.ts"
+        coach.write_json(os.path.join(self.state, "library.json"), {"items": [{"id": "a", "project": "/w", "text": old, "uses": 3}]})
+        self.assertEqual(self.again(first=(NOW - 3 * DAY, "/w", old, "s1"), then=(NOW - DAY, "/w", old, "s2")), [])
+
     def test_count_each_kind_in_its_window(self):
         self.out("aborted", NOW - DAY); self.out("corrected", NOW - 2 * DAY); self.out("unproven", NOW - 3 * DAY)
         self.out("aborted", NOW - 8 * DAY)                                                           # last week

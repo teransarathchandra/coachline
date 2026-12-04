@@ -22,7 +22,7 @@ BUILTIN = re.compile(r"^/(add-dir|agents|bug|clear|compact|config|context|cost|d
                      r"terminal-setup|theme|upgrade|usage|vim)(\s|$)", re.I)
 
 _SECRETS = [
-    (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "<private-key>"),
+    (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", "<private-key>"),  # PEM, PGP
     (r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]*:[^\s/@]+@", r"\1<credentials>@"),          # postgres://user:pass@host
     (r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>"),
     (r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<guid>"),
@@ -254,6 +254,7 @@ def draft(cat, n, example):
     with open(p, "w", encoding="utf-8") as f:
         f.write(f"---\nname: {slug}\ndescription: DRAFT - you asked '{cat}' {n} times. Edit before use.\n---\n"
                 f"Example of your past request: {example}\nWrite the exact steps and output format here.\n")
+    private(p)
     return p
 
 def report(path):
