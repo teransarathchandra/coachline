@@ -74,12 +74,14 @@ def used(hist, now=None, days=14):
     first prompt sent in their session within SENT_WINDOW is the rewrite or close to it). hist: coach.load_full's rows."""
     now = time.time() if now is None else now
     written = sent = 0
+    by = {}
+    for when, _p, t, sid in sorted(hist): by.setdefault(sid, []).append((when, t))      # sorted once, by session
     for r in _records():
         ts = float(r.get("ts") or 0)
         if now - ts > days * 86400 or ts > now: continue
         written += 1
         after = str((r.get("advice") or {}).get("after") or "")
-        nxt = next((t for when, _p, t, sid in sorted(hist) if sid == r.get("session") and 0 <= when - ts <= SENT_WINDOW), None)
+        nxt = next((t for when, t in by.get(r.get("session"), ()) if 0 <= when - ts <= SENT_WINDOW), None)
         if nxt is None or not after: continue
         keys = r.get("keys") or []
         if sha(nxt) in keys[1:] or difflib.SequenceMatcher(None, nxt.split(), after.split()).ratio() >= SAME: sent += 1

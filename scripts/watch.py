@@ -258,9 +258,13 @@ def _turn_key(text):
     return re.sub(r"[\W_]+", "", coach.redact(coach.PASTE.sub(" ", text or "")).lower())[:40]
 
 
+LOOKAHEAD = 3     # an entry's turn is at most this many turns on from the last one matched (a prompt history has and the transcript lost)
+
+
 def attach_receipts(entries, session):
-    """Each entry's turn receipt (receipt.receipts), matched to the session's turns in order: an entry takes the next turn whose
-    prompt starts as its own does (one held back entirely as a paste takes the next turn). Evidence is a bonus: never raises."""
+    """Each entry's turn receipt (receipt.receipts), matched to the session's turns in order: an entry takes the next turn whose key is
+    its own (one held back entirely as a paste, with no key, takes the next turn). A command (/clear) is never a turn. Evidence is a
+    bonus: never raises."""
     import receipt, turns
     try:
         ts = turns.facts(session)["turns"]
@@ -269,8 +273,10 @@ def attach_receipts(entries, session):
         return
     keys, j = [_turn_key(t.get("prompt")) for t in ts], 0
     for e in entries:
+        if e["text"].lstrip().startswith("/"): continue
         k = _turn_key(e["text"])
-        hit = next((i for i in range(j, len(ts)) if (not k and not keys[i]) or (k and keys[i] and (keys[i].startswith(k) or k.startswith(keys[i])))), None)
+        cut = bool(coach.PASTE.search(e["text"])) and len(k) >= 4      # history shows a paste's marker, the transcript its text
+        hit = next((i for i in range(j, min(len(ts), j + LOOKAHEAD)) if keys[i] == k or (cut and keys[i].startswith(k))), None)
         if hit is None and not k and j < len(ts): hit = j
         if hit is None: continue
         e["receipt"] = rs[hit]; j = hit + 1

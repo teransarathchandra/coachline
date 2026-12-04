@@ -18,8 +18,14 @@ BULLET = re.compile(r"^\s*(?:[-*•]\s+|\d+[.)]\s+)")
 # ("secrets", "the .env file", "to main") makes it a narrower rule than a plain push or commit can break
 OBJ = (r"(?:\s+(?:anything|any\s+(?:changes|code|commits?)|it|this|that|these\s+changes|(?:the\s+|your\s+|my\s+)?changes"
        r"|(?:the\s+|your\s+)?(?:code|work)|(?:to|into)\s+(?:the\s+)?(?:remote|origin|github|upstream)(?:\s+repo(?:sitory)?)?))")
-ITEM = re.compile(r"(?:^|,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|nor)\s+)(?:" + NEG + r"\s+)?(?:git\s+)?(force[- ]push|push|commit)"
-                  + OBJ + r"{0,2}(?=\s*(?:$|[.;!,]|\s(?:or|and|nor)\b))", re.I)
+VERB = r"(?:git\s+)?(?:force[- ]push|push|commit)" + OBJ + r"{0,2}"
+# the whole rest of the sentence is push and commit items joined by or, and or nor ("commit or push", "push, and don't commit")...
+CHAIN = re.compile(r"^" + VERB + r"(?:(?:,\s*)?\s*(?:or|and|nor)\s+(?:" + NEG + r"\s+)?" + VERB + r")*\s*[.!;]?\s*$", re.I)
+# ...or the negated list's last item, after "or" or "nor" ("Never modify X, overwrite Y, or push changes to the remote."). A bare comma
+# never joins: "Don't amend, commit." asks for the commit
+LIST_END = re.compile(r"(?:,\s*|\s)(?:or|nor)\s+(?:" + NEG + r"\s+)?(" + VERB + r")\s*[.!;]?\s*$", re.I)
+VERBS = re.compile(r"\b(force[- ]push|push|commit)\b", re.I)
+LONGEST = 400        # a longer sentence is no plain rule (and keeps the grammar linear on a pasted wall of text)
 # conditional or soft: the receipt cannot see the condition, so it says nothing
 REJECT = re.compile(r"\b(?:yet|for\s+now|unless|until|without|before|after|but|except|if|when|ask|asks|asked|asking)\b|\?", re.I)
 SOFT = re.compile(r"^(?:worry|bother|need|forget|stop)\b|\bno\s+need\b", re.I)
@@ -31,9 +37,9 @@ MENTION = {"push": re.compile(r"\b(?:force[- ])?push(?:es|ed|ing)?\b", re.I), "c
 # a command step that pushes or commits: env and sudo prefixes allowed, git's own options before the verb; never a heredoc's body,
 # an echo or a grep of the words, a dry run, or git commit-tree
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?(?:\n\2[ \t]*(?=\n|$)|\Z)", re.S)
-# (a shell variable before the verb holds git's options: git "${ID[@]}" commit)
+# (a shell variable before the verb holds git's options: git "${ID[@]}" commit, read blanked as "        ")
 STEP = re.compile(r"^(?:\w+=\S*\s+|env\s+|sudo\s+|time\s+|command\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+|--[\w-]+(?:=\S+)?\s+"
-                  r"|\"?\$\{?\w+(?:\[@\])?\}?\"?\s+)*(push|commit)(?=\s|$)(.*)$", re.S)
+                  r"|\"?\$\{?\w+(?:\[@\])?\}?\"?\s+|\"\s*\"\s+)*(push|commit)(?=\s|$)(.*)$", re.S)     # "\s*": a quoted one, blanked
 DRY = {"push": re.compile(r"(?:^|\s)(?:--dry-run|-n)(?=\s|$)"), "commit": re.compile(r"(?:^|\s)--dry-run(?=\s|$)")}
 
 
@@ -52,10 +58,43 @@ CHECK = re.compile(
     r"|deno\s+test\b|(?:swift|flutter|dart)\s+test\b|swift\s+build\b|claude\s+plugin\s+test\b)", re.I)
 
 
+def _blank(command):
+    """The command with every heredoc body and quoted string blanked, so only what the shell runs is left to read: `echo "a; git push"`
+    runs no push. An unclosed quote blanks the rest (read less, never more)."""
+    command = HEREDOC.sub(" ", command)
+    out, q, i = [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if q is None:
+            if ch in "'\"": q = ch
+            out.append(ch)
+        elif ch == "\\" and q == '"': out.append("  "); i += 2; continue
+        elif ch == q: q = None; out.append(ch)
+        else: out.append(" ")
+        i += 1
+    return "".join(out)
+
+
+def _steps(command):
+    return [x.strip() for x in re.split(r"&&|\|\||[;|\n]", _blank(command)) if x.strip()]
+
+
+NEUTRAL = re.compile(r"^(?:cd|pushd|popd|export|set|source|\.)(?:\s|$)|^\w+=\S*$")
+
+
+def _failed(command, err):
+    """A tool result's status as each step's own, else None. A failure is a step's only when one step ran (cd, export and set aside):
+    of `pytest && grep x`, which failed is unknown. A success is every step's when they are joined by && alone: a pipe's status is its
+    last stage's (`pytest | tail` exits 0 when tests fail), and `;` or `||` go on after a failure."""
+    if err is None: return None
+    if err: return True if len([x for x in _steps(command) if not NEUTRAL.match(x)]) == 1 else None
+    return False if all(sep == "&&" for sep in re.findall(r"&&|\|\||[;|\n]", _blank(command))) else None
+
+
 def is_check(command):
     """Whether a shell command ran a test, typecheck, lint or build step (any of its steps; env, sudo and runner wrappers allowed)."""
     if not isinstance(command, str): return False
-    for seg in re.split(r"&&|\|\||[;|\n]", HEREDOC.sub(" ", command)):
+    for seg in _steps(command):
         seg = turns.WRAPPER.sub("", turns.PREFIX.sub("", seg.strip()))
         if seg and CHECK.match(seg): return True
     return False
@@ -73,19 +112,31 @@ def _quote(s):
     return s if len(s) <= QUOTE else s[:QUOTE].rstrip() + "…"
 
 
+def _verbs(s):
+    """The verbs a sentence of yours forbids, or None when it is no plain rule."""
+    m = LEAD.match(s)
+    if len(s) > LONGEST or not m or REJECT.search(s): return None
+    rest = s[m.end():]
+    if SOFT.search(rest): return None
+    if CHAIN.match(rest): items = VERBS.findall(rest)
+    else:
+        last = LIST_END.search(rest)
+        items = VERBS.findall(last.group(1)) if last else []
+    return {"push" if "push" in v.lower() else "commit" for v in items} or None
+
+
 def rules(text):
     """The push and commit rules a prompt sets: [{"verb": "push"|"commit", "quote": your sentence, "standing": it says never, from
-    now on or throughout}], one per verb. Never raises."""
+    now on or throughout}], one per verb. A later sentence of the same prompt that names the verb otherwise ("Never push. Okay, push
+    it now.") ends the rule. Never raises."""
     out = {}
     try:
         for s in _sentences(text):
-            m = LEAD.match(s)
-            if not m or REJECT.search(s): continue
-            rest = s[m.end():]
-            if SOFT.search(rest): continue
-            for it in ITEM.finditer(rest):
-                verb = "push" if "push" in it.group(1).lower() else "commit"
-                out.setdefault(verb, {"verb": verb, "quote": _quote(s), "standing": bool(STANDING.search(s))})
+            verbs = _verbs(s)
+            if verbs:
+                for verb in verbs: out[verb] = {"verb": verb, "quote": _quote(s), "standing": bool(STANDING.search(s))}
+            else:
+                for verb in [v for v in out if MENTION[v].search(s)]: del out[verb]
     except (TypeError, re.error):
         return []
     return list(out.values())
@@ -95,8 +146,8 @@ def ran(command):
     """{"push", "commit"}: what a shell command pushed or committed, step by step."""
     out = set()
     if not isinstance(command, str): return out
-    for seg in re.split(r"&&|\|\||[;|\n]", HEREDOC.sub(" ", command)):
-        m = STEP.match(seg.strip())
+    for seg in _steps(command):
+        m = STEP.match(seg)
         if m and not DRY[m.group(1)].search(m.group(2)): out.add(m.group(1))
     return out
 
@@ -127,6 +178,14 @@ def _short(cmd, n=80):
     return cmd if len(cmd) <= n else cmd[:n - 1].rstrip() + "…"
 
 
+def _files(t):
+    """The files a turn changed: its edit tools' (but not one whose every edit failed) and its shell commands'."""
+    failed, files = set(t.get("failed_edits") or []), []
+    for f in [x for x in t.get("edits") or [] if x not in failed] + list(t.get("shell_edits") or []):
+        if isinstance(f, str) and f not in files: files.append(f)
+    return files
+
+
 def _one(t, carried):
     """The receipt of one turn, given the standing rules carried into it ({verb: rule}); updates carried for the turns after."""
     r = {"files": 0, "checks": 0, "failed": 0, "passed": 0, "last": None, "committed": False, "pushed": False, "findings": []}
@@ -137,23 +196,25 @@ def _one(t, carried):
         if _lifts(prompt, verb): del carried[verb]
     here = {x["verb"]: x for x in rules(prompt)}
     active = dict(carried, **here)
-    files = []
-    for f in list(t.get("edits") or []) + list(t.get("shell_edits") or []):
-        if isinstance(f, str) and f not in files: files.append(f)
-    r["files"] = len(files)
-    runs = [x for x in (t.get("runs") or []) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
+    r["files"] = len(_files(t))
+    runs = [(x[0], _failed(x[0], x[1])) for x in (t.get("runs") or []) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
     checks = [(c, e) for c, e in runs if is_check(c)]
     r["checks"] = len(checks); r["failed"] = sum(1 for _, e in checks if e is True); r["passed"] = sum(1 for _, e in checks if e is False)
     if checks and checks[-1][1] is not None: r["last"] = "failed" if checks[-1][1] else "passed"
     broke = {}
-    for c, e in runs:
+    cut = t.get("compact_at") if isinstance(t.get("compact_at"), int) else len(runs)    # a compaction inside the turn ends the rules
+    for i, (c, e) in enumerate(runs):
         for verb in ran(c):
             r["committed" if verb == "commit" else "pushed"] = True
-            if verb in active and verb not in broke: broke[verb] = (c, e is True)
-    # said done, though the last check after the last edit failed (the done check speaks when no check ran at all)
-    after = [(c, e) for c, e in zip(t.get("after_edit") or [], t.get("after_err") or []) if is_check(c)]
+            if i < cut and verb in active and verb not in broke: broke[verb] = (c, e is True)
+    # said done, though the last check after the last edit (by an edit tool or a shell command) failed; the done check speaks when
+    # no check ran at all
+    start = len(runs) - len(t.get("after_edit") or [])
+    if isinstance(t.get("shell_edit_at"), int): start = max(start, t["shell_edit_at"] + 1)
+    after = [(c, e) for c, e in runs[max(0, start):] if is_check(c)]
+    failed = set(t.get("failed_edits") or [])
     if (t.get("complete") and after and after[-1][1] is True and turns.claims(t.get("answer") or "")
-            and any(turns._counts(p) for p in t.get("edits") or [] if isinstance(p, str))):
+            and any(turns._counts(p) for p in t.get("edits") or [] if isinstance(p, str) and p not in failed)):
         cmd = _short(after[-1][0])
         r["findings"].append({"kind": "failed", "title": "Said done, but its last check failed", "quote": cmd, "text": _failed_text(cmd)})
     for verb, (c, failed) in broke.items():

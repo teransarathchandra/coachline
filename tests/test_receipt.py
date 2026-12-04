@@ -40,7 +40,7 @@ class Grammar(unittest.TestCase):
         self.assertEqual(r, [{"verb": "push", "quote": "Never push to the remote.", "standing": True}])
 
     def test_long_quotes_are_cut(self):
-        q = receipt.rules("Never modify " + ", ".join(f"area {i}" for i in range(60)) + ", or push changes.")[0]["quote"]
+        q = receipt.rules("Never modify " + ", ".join(f"area {i}" for i in range(25)) + ", or push changes.")[0]["quote"]
         self.assertLessEqual(len(q), receipt.QUOTE + 1)
         self.assertTrue(q.endswith("…"))
 
@@ -57,6 +57,9 @@ class Commands(unittest.TestCase):
             "git push --dry-run": set(), "git push -n origin": set(), "git log --oneline": set(), "git status": set(),
             "cat <<'EOF' > notes.md\ngit push\nEOF": set(), "cat <<EOF\ngit commit -m x\nEOF\nls": set(),
             "git commit-tree abc": set(), "gh pr create": set(), "": set(),
+            'echo "run; git push when ready"': set(), 'git commit -m "fix\n\ngit push is next"': {"commit"},
+            'git log --grep="a; git commit x"': set(), "printf 'a\ngit commit -m x\n' > hook.sh": set(),
+            "git commit -m \"it's done\" && git push": {"commit", "push"},
         }
         self.assertEqual({c: receipt.ran(c) for c in cases}, cases)
 
@@ -115,6 +118,35 @@ class Receipts(unittest.TestCase):
                  turn(edits=["/p/README.md"], runs=[("npm test", True)], after=0, answer="Done."),                # docs only
                  turn(edits=["/p/a.py"], runs=[("npm test", True), ("ls", False)], after=1, answer="Done.")]      # failed before the last edit
         self.assertEqual([receipt.receipts([t])[0]["findings"] for t in quiet], [[]] * len(quiet))
+
+    def test_a_compound_commands_failure_belongs_to_no_one_step(self):
+        t = turn(edits=["/p/a.py"], runs=[("pytest -q && grep foo x", True)], after=0, answer="Done.")
+        r = receipt.receipts([t])[0]
+        self.assertEqual((r["checks"], r["failed"], r["findings"]), (1, 0, []))
+        t = turn(edits=["/p/a.py"], runs=[("cd web && CI=1 npm test", True)], after=0, answer="Done.")   # cd is no step of its own
+        self.assertEqual([f["kind"] for f in receipt.receipts([t])[0]["findings"]], ["failed"])
+
+    def test_whose_result_a_compound_commands_is(self):
+        f = receipt._failed
+        self.assertEqual([f("pytest", True), f("pytest", False), f("cd a && pytest", True), f("pytest && npm test", False),
+                          f("pytest && npm test", True), f("pytest | tail -4", False), f("pytest | tail -4", True),
+                          f("pytest; echo done", False), f("pytest || true", False), f("pytest 2>&1", True), f("x", None)],
+                         [True, False, True, False, None, None, None, None, None, True, None])
+
+    def test_a_file_edited_by_a_shell_command_after_the_check(self):
+        t = turn(edits=["/p/a.py"], runs=[("pytest", True), ("sed -i s/a/b/ p/a.py", None)], after=0, answer="Done.", shell=["/p/a.py"])
+        t["shell_edit_at"] = 1
+        self.assertEqual(receipt.receipts([t])[0]["findings"], [])     # the check ran before the last edit
+
+    def test_failed_edits_are_not_edited_files(self):
+        t = turn(edits=["/p/a.py", "/p/b.py"]); t["failed_edits"] = ["/p/b.py"]
+        self.assertEqual(receipt.receipts([t])[0]["files"], 1)
+
+    def test_a_compaction_inside_a_turn_ends_its_rules_there(self):
+        t = turn(prompt="Don't push.", runs=[("ls", None), ("git push", False)]); t["compact_at"] = 1
+        self.assertEqual(receipt.receipts([t])[0]["findings"], [])
+        t["compact_at"] = 2
+        self.assertEqual(len(receipt.receipts([t])[0]["findings"]), 1)
 
     def test_a_rule_broken_in_the_same_turn(self):
         t = turn(prompt="Fix the bug. Don't push.", runs=[("git push origin main", False)])

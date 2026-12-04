@@ -10,7 +10,7 @@ import glob, json, os, re
 
 import coach, stackinfo
 
-SHAPE = 2      # the cache's turn fields: 2 adds runs, after_err, shell_edits and compact (the receipt)
+SHAPE = 2      # the cache's turn fields: 2 adds runs, after_err, shell_edits, shell_edit_at, failed_edits, compact and compact_at
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHELLS = ("shell", "bash", "sh", "zsh", "powershell", "pwsh")
 
@@ -39,13 +39,23 @@ def _edit(block):
     return fp if isinstance(fp, str) and fp else None
 
 
+DECLINED = re.compile(r"doesn't want to proceed|tool use was rejected|\[Request interrupted", re.I)
+
+
+def _text(content):
+    if isinstance(content, str): return content
+    return " ".join(x.get("text") or "" for x in content if isinstance(x, dict)) if isinstance(content, list) else ""
+
+
 def _results(r):
-    """A user record's tool results: [(tool_use_id, is_error or None)], and the files a shell command changed (bashEditDiff)."""
+    """A user record's tool results: [(tool_use_id, is_error or None)], None too for a call you declined or interrupted (it never ran,
+    so it did not fail), and the files a shell command changed (bashEditDiff)."""
     out, changed = [], []
     msg = r.get("message")
     for b in (msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []):
         if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
             e = b.get("is_error")
+            if e is True and DECLINED.search(_text(b.get("content"))[:500]): e = None
             out.append((b["tool_use_id"], e if isinstance(e, bool) else None))
     tur = r.get("toolUseResult")
     diff = tur.get("bashEditDiff") if isinstance(tur, dict) else None
@@ -56,11 +66,17 @@ def _results(r):
 
 def read(session):
     """One dict per prompt you typed, oldest first: {"prompt", "ts", "edits", "after_edit", "after_err", "runs", "shell_edits",
-    "answer", "complete", "compact"}. after_edit: the commands run after the turn's last edit (every command when it edited nothing),
-    after_err their failures. runs: every command of the turn, in order, as [command, failed], failed being the tool result's is_error
-    (None until a result says). shell_edits: files a shell command changed (the edit tools' are edits). complete: its last assistant
-    record ended the turn (stop_reason end_turn) or a turn_duration record followed. compact: a compaction came before this prompt
-    and after the one before it. Never raises."""
+    "shell_edit_at", "failed_edits", "answer", "complete", "compact", "compact_at"}.
+    - edits: files the edit tools were asked to change; failed_edits: those of them whose every edit failed.
+    - after_edit: the commands run after the turn's last edit tool call (every command when it edited nothing), after_err their
+      failures. The done check reads these.
+    - runs: every command of the turn, in order, as [command, failed]: the tool result's is_error, None until a result says or when
+      you declined the call. A result is matched to its call by id, even when it lands after your next prompt.
+    - shell_edits: files shell commands changed; shell_edit_at: the index in runs of the last such command, else None.
+    - complete: its last assistant record ended the turn (stop_reason end_turn) or a turn_duration record followed.
+    - compact: a compaction came before this prompt and after the one before it; compact_at: the index in runs where a compaction
+      came during the turn, else None.
+    Never raises."""
     out, calls, compacted = [], {}, False
     for p in _paths(session):
         try: f = open(p, encoding="utf-8")
@@ -70,13 +86,17 @@ def read(session):
                 try:
                     r = json.loads(line)
                     if not isinstance(r, dict) or r.get("isSidechain"): continue
-                    if r.get("type") == "system" and r.get("subtype") == "compact_boundary": compacted = True; continue
+                    if r.get("type") == "system" and r.get("subtype") == "compact_boundary":
+                        compacted = True
+                        if out and out[-1]["compact_at"] is None: out[-1]["compact_at"] = len(out[-1]["runs"])
+                        continue
                     text = coach.typed_text(r)
                     if text is not None:
                         if text:
                             out.append({"prompt": text, "ts": str(r.get("timestamp") or ""), "edits": [], "after_edit": [], "after_err": [],
-                                        "runs": [], "shell_edits": [], "answer": "", "complete": False, "compact": compacted})
-                            calls, compacted = {}, False
+                                        "runs": [], "shell_edits": [], "shell_edit_at": None, "failed_edits": [], "answer": "",
+                                        "complete": False, "compact": compacted, "compact_at": None, "_edit_ok": {}})
+                            compacted = False
                         continue
                     if not out: continue
                     t = out[-1]
@@ -84,28 +104,36 @@ def read(session):
                     if r.get("type") == "user":
                         res, changed = _results(r)
                         for cid, err in res:
-                            for ref in calls.get(cid, ()): ref[1] = err
-                        for fp in changed:
-                            if fp not in t["shell_edits"]: t["shell_edits"].append(fp)
+                            for kind, owner, x in calls.get(cid, ()):
+                                if kind == "run": x[1] = err
+                                elif err is not None: owner["_edit_ok"][x] = owner["_edit_ok"].get(x, False) or not err
+                                if kind == "run" and changed:
+                                    for fp in changed:
+                                        if fp not in owner["shell_edits"]: owner["shell_edits"].append(fp)
+                                    owner["shell_edit_at"] = max(i for i, ref in enumerate(owner["runs"]) if ref is x)
                         continue
                     if r.get("type") != "assistant" or not isinstance(r.get("message"), dict): continue
                     for b in r["message"].get("content") or []:
                         if not isinstance(b, dict): continue
                         if b.get("type") == "text" and (b.get("text") or "").strip(): t["answer"] = b["text"].strip()
                         if b.get("type") != "tool_use": continue
+                        cid = b.get("id") if isinstance(b.get("id"), str) else None
                         fp = _edit(b)
                         if fp:
                             if fp not in t["edits"]: t["edits"].append(fp)
                             t["after_edit"] = []; t["after_err"] = []
+                            if cid: calls.setdefault(cid, []).append(("edit", t, fp))
                         for c in commands(b):
                             ref = [c, None]
                             t["runs"].append(ref); t["after_edit"].append(c); t["after_err"].append(ref)
-                            if isinstance(b.get("id"), str): calls.setdefault(b["id"], []).append(ref)
+                            if cid: calls.setdefault(cid, []).append(("run", t, ref))
                     t["complete"] = r["message"].get("stop_reason") == "end_turn"
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
     for t in out:      # after_err held the runs' own [command, failed] lists, so a result arriving later reached both
         t["after_err"] = [ref[1] for ref in t["after_err"]]
+        ok = t.pop("_edit_ok")
+        t["failed_edits"] = [f for f in t["edits"] if ok.get(f) is False]
     return out
 
 

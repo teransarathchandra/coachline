@@ -46,8 +46,10 @@ critic (also QA). Their verdicts and how they were settled:
 A missed violation is cheaper than a false accusation. A rule is read from a prompt only when all of these hold:
 
 - The sentence starts (after a bullet, a number, `NB:`, `Important:` or `please`) with `don't`, `do not` or `never`.
-- The verb is in a closed list: `push`, `force-push`, `commit`, either right after the negation or as an item of the negated list
-  (`Never modify X, or push changes`). Not `delete` or `remove`: their objects are photos, branches and messages as often as files.
+- The verb is in a closed list: `push`, `force-push`, `commit`. The rest of the sentence is only such items joined by *or*, *and* or
+  *nor*, or the verb is the last item of the negated list after *or*/*nor* (`Never modify X, or push changes`). A bare comma never
+  joins (`Don't amend, commit.` asks for the commit). Sentences over 400 characters are skipped; a later sentence naming the verb
+  otherwise lifts the rule. Not `delete` or `remove`: their objects are photos, branches and messages as often as files.
 - The sentence has none of: `yet`, `for now`, `unless`, `until`, `without`, `before`, `after`, `but`, `except`, `if`, `when`,
   `ask`, `?`. Those make it conditional, and the receipt cannot see the condition.
 - Not `don't worry|bother|need|forget|stop` and not `no need`.

@@ -91,6 +91,27 @@ class Read(Base):
         self.assertEqual(t[0]["edits"], ["/p/a.py"])                 # the done check's edits stay the edit tools'
         self.assertEqual((t[0]["compact"], t[1]["compact"]), (False, True))
 
+    def test_declined_calls_failed_edits_late_results_and_compactions_inside_a_turn(self):
+        def call(cid, name, **inp):
+            return {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+
+        def result(cid, err, content="x", **extra):
+            return dict({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "is_error": err,
+                                                                                    "content": content}]}}, **extra)
+        no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        self.write([user("go"), call("a", "Bash", command="npm test"), result("a", True, [{"type": "text", "text": no}]),
+                    call("e1", "Edit", file_path="/p/a.py"), result("e1", True, "String to replace not found"),
+                    call("e2", "Edit", file_path="/p/b.py"), result("e2", False),
+                    call("b", "Bash", command="pytest"), result("b", True), call("s", "Bash", command="sed -i x b"),
+                    result("s", False, toolUseResult={"bashEditDiff": {"changedFiles": ["/p/b.py"]}}),
+                    {"type": "system", "subtype": "compact_boundary"}, call("c", "Bash", command="git push"),
+                    user("next", ts="2026-12-03T10:05:00.000Z"), result("c", True)])
+        t = turns.read("s1")[0]
+        self.assertEqual(t["runs"], [["npm test", None], ["pytest", True], ["sed -i x b", False], ["git push", True]])   # declined: no result
+        self.assertEqual(t["failed_edits"], ["/p/a.py"])
+        self.assertEqual((t["shell_edit_at"], t["compact_at"]), (2, 3))
+        self.assertEqual(t["shell_edits"], ["/p/b.py"])
+
     def test_a_result_for_another_turns_call_is_ignored(self):
         self.write([user("go"), {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "zz", "is_error": True}]}},
                     say("ok")])

@@ -69,3 +69,12 @@
 {"text": "Don't push anything to origin.", "rules": ["push"], "standing": false}
 {"text": "Work in a separate worktree. Never push changes to the remote repository.", "rules": ["push"], "standing": true}
 {"text": "do not commit these changes", "rules": ["commit"], "standing": false}
+{"text": "Don't amend, commit.", "rules": []}
+{"text": "Don't stash, commit it", "rules": []}
+{"text": "Don't stage anything, commit it", "rules": []}
+{"text": "Don't commit, push it.", "rules": []}
+{"text": "Don't commit or push to main", "rules": []}
+{"text": "Never push. Okay, push it now.", "rules": []}
+{"text": "Don't stage anything and commit it", "rules": []}
+{"text": "never push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push, push", "rules": []}
+{"text": "Don't push, and don't commit.", "rules": ["commit", "push"], "standing": false}

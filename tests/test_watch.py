@@ -892,6 +892,31 @@ class Receipts(Base):
         self.transcript([self.user(typed), self.call("a", "Edit", file_path="/w/src/p.py"), self.say("Done.")])
         self.assertEqual(watch.build(self.path, session="s1")["entries"][0]["receipt"]["files"], 1)
 
+    def test_commands_and_lookalikes_never_take_another_prompts_turn(self):
+        long = "please rework the tax module so each region has a rule"
+        history(self.cfg, [("s1", "/w", "/commit"), ("s1", "/w", "commit these changes now please"), ("s1", "/w", "ok"),
+                           ("s1", "/w", long)])
+        self.transcript([self.user("commit these changes now please"), self.call("a", "Bash", command="git commit -m x"),
+                         self.user("okay, now the tax module"), self.user(long), self.call("b", "Edit", file_path="/w/t.py")])
+        e = watch.build(self.path, session="s1")["entries"]
+        got = {x["text"]: (x.get("receipt") or {}).get("files", "none") for x in e}
+        self.assertEqual(got.get("commit these changes now please"), 0)
+        self.assertEqual(got.get("ok", "none"), "none")                   # "okay, now…" is another prompt
+        self.assertEqual(got.get(long), 1)
+
+    def test_matching_is_by_equal_keys_in_order(self):
+        import turns
+        facts = {"turns": [{"prompt": p, "edits": [], "runs": []} for p in ("clear the cache", "okay now do x", "continue", "continue")]}
+        es = [{"text": t} for t in ("/clear", "clear the cache", "ok", "okay now do x", "continue", "continue")]
+        with mock.patch.object(turns, "facts", lambda s: facts):
+            watch.attach_receipts(es, "s1")
+        self.assertEqual(["receipt" in e for e in es], [False, True, False, True, True, True])
+        facts = {"turns": [{"prompt": "fix this TRACEBACK line 1 line 2", "edits": [], "runs": []}]}
+        es = [{"text": "fix this [Pasted text #1 +2 lines]"}]                   # history keeps the paste's marker, the transcript its text
+        with mock.patch.object(turns, "facts", lambda s: facts):
+            watch.attach_receipts(es, "s1")
+        self.assertIn("receipt", es[0])
+
     def test_no_transcript_no_receipt(self):
         history(self.cfg, [("s1", "/w", SOLID)])
         self.assertNotIn("receipt", watch.build(self.path, session="s1")["entries"][0])
