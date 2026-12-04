@@ -47,18 +47,29 @@ BULLET = re.compile(r"^\s*(?:[-*•]\s+|\d+[.)]\s+|\[[ xX]\]\s+)+")
 EMPHASIS = re.compile(r"\*\*|__|(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)|`")
 LEAD = re.compile(r"^(?:(?:please|also|then|and|finally|lastly|next|now|ok(?:ay)?|yes|yeah|yep|so|just|first|second|third|after\s+that"
                   r"|go\s+ahead\s+and|remember\s+to|be\s+sure\s+to|make\s+sure\s+(?:you|to)|i\s+(?:want|need|would\s+like|'d\s+like)\s+you\s+to"
-                  r"|you\s+(?:should|must|need\s+to|have\s+to))\b[,:]?\s*)+", re.I)
+                  r"|you\s+(?:should|must|need\s+to|have\s+to)|(?:don['’]?t|never)\s+forget\s+to)\b[,:]?\s*)+", re.I)
 POLITE = re.compile(r"^(?:can|could|would|will)\s+you\s+(?:please\s+)?", re.I)
 # a conditional or a hedge: the ask may not be wanted yet, so none is read
 IFFY = re.compile(r"\b(?:if|unless|whether|once|when|whenever|after|until|before|as\s+soon\s+as|in\s+case|maybe|perhaps|might|optionally"
-                  r"|later|eventually|approval|permission|ask(?:ing)?\s+me|confirm\s+with)\b", re.I)
+                  r"|later|eventually|approval|permission|ask(?:ing)?\s+me|confirm\s+with|manually|by\s+hand|separate\s+terminal"
+                  r"|i['’]ll|i\s+will|i['’]m\s+going\s+to|i\s+can)\b", re.I)
 IFFY_LEAD = re.compile(r"^(?:if|unless|whether|once|when|whenever|after|until|before|as\s+soon\s+as|in\s+case)\b", re.I)
-SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+|or\s+|nor\s+)?(?:then\s+)?|;\s*|\s+(?:and|or|nor)\s+(?:then\s+|also\s+)?|\s+then\s+|\s+but\s+(?:also\s+)?)", re.I)
+# clauses, with what joins each to the one before (kept: a don't carries only across "or" and "nor")
+SPLIT = re.compile(r"(\s*(?:,\s*(?:and\s+|or\s+|nor\s+)?(?:then\s+)?|;\s*|\s+(?:and|or|nor)\s+(?:then\s+|also\s+)?|\s+then\s+|\s+but\s+(?:also\s+)?))", re.I)
+OR = re.compile(r"\b(?:or|nor)\b", re.I)
+# "Don't worry, merge it", "No problem, push": a negative that forbids nothing
+IDIOM = re.compile(r"^(?:don['’]?t|do\s+not|never|no)\s+(?:worry|worries|hesitate|wait|ask|stop|bother|overthink|problem|problems|fear|mind"
+                   r"|rush|panic|sweat|stress)\b", re.I)
+BARE_NEG = re.compile(r"^(?:don['’]?t|do\s+not|never|no)\W*$", re.I)
 NEG = re.compile(r"^(?:(?:nb|important|note)\s*:\s*)?(?:(?:from\s+now\s+on|throughout(?:\s+(?:this|the)\s+(?:task|session|work))?|at\s+any\s+point)\s*,?\s*)?"
                  r"(?:please\s+)?(?:don['’]?t|do\s+not|never|no)\s+", re.I)
 END = r"\s*[.!:]?\s*$"
 ADJ = r"(?:(?:new|dedicated|separate|feature|fresh|own|git|topic|working|isolated|clean)[\s-]+)"
 PR = r"(?:pr|pull[\s-]+request|merge\s+request)"
+# what may follow "a branch" in an ask: nothing, or a few words about it ("for this initiative", "off main", "called fix/x"), never a
+# noun that makes it something else ("a branch protection rule", "a branch for each user", "a branch of the tree widget")
+BRANCH_AFTER = (r"(?=\s*$|\s*[.!:(]|\s+(?:for\s+(?:this|it|that|the\s+(?:work|change|changes|fix|feature|task))\b|off\b|from\b|called\b|named\b"
+                r"|first\b|to\s+work\b|and\b|with\b))")
 PR_AFTER = r"(?=\s*$|\s*[.!:(]|\s+(?:against|to|for|on|into|with|from|that|which|titled|named|describing|covering|and)\b)"
 FILE = (r"((?:[\w.-]+/)*[\w-]+\.(?:md|mdx|rst|txt|py|ts|tsx|js|jsx|mjs|cjs|json|toml|ya?ml|rs|go|java|kt|rb|php|css|scss|html|sh|cfg|ini|swift|c|h|cpp)"
         r"|README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE\.md|AGENTS\.md)")
@@ -73,7 +84,8 @@ DO = (
     ("commit", re.compile(r"^commit(?:\s+(?:it|this|that|them|everything|all(?:\s+of\s+it)?|changes|(?:the|your|these|my|all|our)\s+(?:changes|work|code|fix(?:es)?)))?"
                           r"(?:\s+(?:with|on|in)\b.*)?" + END, re.I)),
     ("branch", re.compile(r"^(?:(?:create|make|cut|start|open)\s+(?:a|an|one|your\s+own|its\s+own)?\s*" + ADJ + r"*branch\b"
-                          r"|(?:use|work\s+(?:on|in)|do\s+(?:it|this|the\s+work)\s+(?:on|in))\s+(?:a|an|one|its\s+own|your\s+own)\s+" + ADJ + r"+branch\b)", re.I)),
+                          r"|(?:use|work\s+(?:on|in)|do\s+(?:it|this|the\s+work)\s+(?:on|in))\s+(?:a|an|one|its\s+own|your\s+own)\s+" + ADJ + r"+branch\b)"
+                          + BRANCH_AFTER, re.I)),
     ("worktree", re.compile(r"^(?:(?:create|make|use|open|set\s+up|start)\s+(?:a|an|one|its\s+own|your\s+own)?\s*(?:" + ADJ + r")*worktree\b"
                             r"|(?:perform|do|keep|work|make)\b.{0,60}?\bin\s+(?:a|an|its\s+own|your\s+own)\s+(?:" + ADJ + r")*worktree\b)", re.I)),
     ("tests", re.compile(r"^(?:(?:run|rerun|re-run|execute)\s+(?:all\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:\w+\s+){0,2}?(?:tests?|test\s+suite|specs?)\b"
@@ -89,6 +101,7 @@ DONT = (
 )
 ALONE = re.compile(r"^(?:the\s+)?" + FILE + r"(?:\s+(?:too|as\s+well))?" + END, re.I)
 LONGEST = 600        # a longer sentence is no plain ask (and keeps the grammar linear on a pasted wall of text)
+PASTE_TAG = re.compile(r"<\\?/?pasted_content[^>]*>")
 
 
 def _sentences(text):
@@ -118,11 +131,18 @@ def _from(s):
     elif "?" in s: return []
     s = s.rstrip("?").strip()
     out, negative, iffy = [], False, False
-    for verb in receipt._verbs(s) or ():            # receipt.py's own push and commit rules, as don'ts
-        out.append(_ask(verb, False, s)); negative = True
-    for clause in SPLIT.split(s):
+    rules = receipt._verbs(s) or ()
+    for verb in rules:                              # receipt.py's own push and commit rules, as don'ts
+        out.append(_ask(verb, False, s))
+    parts = SPLIT.split(s)
+    for n, clause in enumerate(parts[0::2]):
+        joint = parts[2 * n - 1] if n else ""
         clause = LEAD.sub("", clause.strip())
+        if negative and not OR.search(joint):
+            break                    # after a don't, a clause joined otherwise ("Don't X, Y", "Don't X, but Y") is read neither way
         if not clause: continue
+        if IDIOM.match(clause): continue                  # "Don't worry, merge it": no don't, and what follows is read as usual
+        if BARE_NEG.match(clause): negative = True; continue      # "Don't, under any circumstances, merge"
         m = NEG.match(clause)
         if m: negative, clause = True, clause[m.end():]
         if negative:
@@ -130,6 +150,7 @@ def _from(s):
             for kind, pat in DONT:
                 if pat.match(clause): out.append(_ask(kind, False, s))
             continue
+        if rules: break                                   # a sentence that is one of receipt.py's rules asks for nothing
         if IFFY_LEAD.match(clause): iffy = True       # "if done, merge the pr": the condition leads, so it holds what follows
         if iffy or IFFY.search(clause): continue
         alone = ALONE.match(clause)
@@ -167,9 +188,17 @@ BRANCH = re.compile(r"^" + GIT + r"branch\s+([^\s-][^\s]*)(?:\s+\S+)?\s*$")
 WORKTREE = re.compile(r"^" + GIT + r"worktree\s+add\b(.*)$")
 GH_PR = re.compile(r"^gh\s+pr\s+(create|merge)\b")
 GIT_MERGE = re.compile(r"^" + GIT + r"merge\s+(?!--abort|--continue|--quit)")
-ELSEWHERE = re.compile(r"^(?:cd|pushd)\b|^" + r"git\s+(?:\S+\s+)*?-C\s")
+# another folder or repository, whose branch the transcript does not give: cd, git -C, --git-dir, --work-tree, GIT_DIR=
+ELSEWHERE = re.compile(r"^(?:cd|pushd)\b|^git\s+(?:\S+\s+)*?(?:-C\s|--git-dir\b|--work-tree\b)|\bGIT_(?:DIR|WORK_TREE)=")
+HELP = re.compile(r"(?:^|\s)(?:--help|-h|--dry-run|-n)(?=\s|$)")
+GH_API_PR = re.compile(r"^gh\s+api\s+(?:\S+\s+)*?\S*repos/[^/\s]+/[^/\s]+/pulls(/\d+/merge)?(?=\s)(?=(?:\s+\S+)*?\s+(?:-f|-F|--field|--raw-field|--input|-X\s+P(?:OST|UT)|--method\s+P(?:OST|UT))(?:\s|$))")
+# a script that runs the tests (./run_tests.sh, scripts/test.py, make test-unit): the tests ran, whatever their exit says
+TEST_SCRIPT = re.compile(r"^(?:(?:ba|z)?sh\s+|python\d*(?:\.\d+)?\s+|node\s+)?\.?/?(?:[\w.-]+/)*[\w.-]*test[\w.-]*\.(?:sh|py|js|mjs|ts)\b"
+                         r"|^(?:make|just|task)\s+\S*test", re.I)
 TEST = re.compile(r"\b(?:tests?|pytest|unittest|jest|vitest|mocha|rspec|phpunit|specs?|ava|tox|nox|cypress|playwright)\b", re.I)
 MAIN = ("main", "master")
+WRITES = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?|\bsed\s+-i\S*\s+(?:''\s+|\"\"\s+)?(?:-e\s+)?(?:'[^'\n]*'|\"[^\"\n]*\"|\S+)\s+|\b(?:cp|mv|install)\s+(?:-\S+\s+)*\S+\s+)"
+                    r"[ \t]*['\"]?((?:[\w.~-]+/)*[\w.-]+)")
 NAMED = re.compile(r"(?<![\w.-])((?:[\w.-]+/)*[\w-]+(?:\.[A-Za-z]\w{0,5})?)(?![\w-])")
 TOOLS = (("worktree", re.compile(r"^EnterWorktree$|worktree.*(?:create|enter)|(?:create|enter).*worktree", re.I)),
          ("pr", re.compile(r"create_?pull_?request|pull_?request_?create|create_?pr\b", re.I)),
@@ -178,6 +207,11 @@ TOOLS = (("worktree", re.compile(r"^EnterWorktree$|worktree.*(?:create|enter)|(?
 
 def _short(cmd, n=80):
     return receipt._short(cmd, n)
+
+
+def _step(seg):
+    """The one step that did it, as shown: its quoted text (blanked by receipt._blank) as …, cut to 80 characters."""
+    return _short(re.sub(r"\"\s*\"|'\s*'", "\"…\"", seg))
 
 
 def acts(t):
@@ -192,31 +226,47 @@ def acts(t):
             failed = receipt._failed(c, e)
             short = _short(c)
             here = branches[i] if branches else None
+            tested = False
             for seg in receipt._steps(c):
+                seg = seg.lstrip("({ ")                                  # a subshell or a group runs the same
+                if ELSEWHERE.search(seg): here = None                    # another folder or repository: its branch is unknown
                 seg = turns.PREFIX.sub("", seg)
-                if ELSEWHERE.match(seg): here = None                    # another folder or repository: its branch is unknown
+                step = _step(seg)
+                if TEST_SCRIPT.match(seg): tested = True
+                if HELP.search(seg) and not receipt.STEP.match(seg): continue    # --help, a dry run: nothing happened
+                if re.match(r"^" + GIT + r"(?:switch|checkout)\s+-\s*$", seg): here = None; continue    # back to the branch before
+                m = GH_API_PR.match(seg)
+                if m: out.append({"kind": "merge" if m.group(1) else "pr", "failed": failed, "cmd": step, "at": i}); continue
                 m = CREATE.match(seg)
                 if m:
-                    out.append({"kind": "branch", "failed": failed, "cmd": short, "at": i}); here = m.group(1); continue
+                    out.append({"kind": "branch", "failed": failed, "cmd": step, "at": i}); here = m.group(1); continue
                 m = SWITCH.match(seg)
                 if m: here = m.group(1); continue
-                if BRANCH.match(seg): out.append({"kind": "branch", "failed": failed, "cmd": short, "at": i}); continue
+                if BRANCH.match(seg): out.append({"kind": "branch", "failed": failed, "cmd": step, "at": i}); continue
                 m = WORKTREE.match(seg)
                 if m:
-                    out.append({"kind": "worktree", "failed": failed, "cmd": short, "at": i})
-                    if re.search(r"(?:^|\s)-[bB]\s", m.group(1)): out.append({"kind": "branch", "failed": failed, "cmd": short, "at": i})
+                    out.append({"kind": "worktree", "failed": failed, "cmd": step, "at": i})
+                    if re.search(r"(?:^|\s)-[bB]\s", m.group(1)): out.append({"kind": "branch", "failed": failed, "cmd": step, "at": i})
                     continue
                 m = GH_PR.match(seg)
-                if m: out.append({"kind": "pr" if m.group(1) == "create" else "merge", "failed": failed, "cmd": short, "at": i}); continue
-                if GIT_MERGE.match(seg): out.append({"kind": "gitmerge", "failed": failed, "cmd": short, "at": i}); continue
+                if m: out.append({"kind": "pr" if m.group(1) == "create" else "merge", "failed": failed, "cmd": step, "at": i}); continue
+                if GIT_MERGE.match(seg): out.append({"kind": "gitmerge", "failed": failed, "cmd": step, "at": i}); continue
                 for verb in receipt.ran(seg):
                     on_main = here in MAIN if verb == "commit" else _pushes_main(seg, here)
-                    out.append({"kind": verb, "failed": failed, "cmd": short, "at": i, "main": on_main})
-            if receipt.is_check(c) and TEST.search(c):
-                out.append({"kind": "tests", "failed": receipt.status(c, e, said), "cmd": short, "at": i})
+                    out.append({"kind": verb, "failed": failed, "cmd": step, "at": i, "main": on_main})
+                    if verb == "push" and _pushes_new(seg): out.append({"kind": "branch", "failed": failed, "cmd": step, "at": i})
+            # the tests ran: a test runner or script, or a check whose output held a runner's summary. A result only from what speaks
+            # for the tests (a runner's own status or summary); a check that is a build or a lint only says they may have run
+            if tested or receipt.is_check(c) or said:
+                runner = tested or bool(TEST.search(c)) or said in ("passed", "failed")
+                res = receipt.status(c, e, said) if runner else None
+                if tested and res is None: res = receipt._failed(c, e) if said is None else said == "failed"
+                out.append({"kind": "tests", "failed": res if runner else None, "cmd": short, "at": i})
         for name, e in [x for x in t.get("tools") or [] if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]:
             for kind, pat in TOOLS:
-                if pat.search(name): out.append({"kind": kind, "failed": e if isinstance(e, bool) else None, "cmd": name, "at": None})
+                if pat.search(name):
+                    out.append({"kind": kind, "failed": e if isinstance(e, bool) else None, "cmd": name, "at": None})
+                    if kind == "worktree": out.append({"kind": "branch", "failed": e if isinstance(e, bool) else None, "cmd": name, "at": None})
         for f in receipt._files(t):
             out.append({"kind": "file", "failed": False, "cmd": f, "at": None, "path": f})
         # a shell command that names a file may have written it (cp, a heredoc, sed -i, a script): it counts, so that "not seen"
@@ -224,8 +274,9 @@ def acts(t):
         for i, ((c, e), _) in enumerate(runs):
             if e is not True:
                 short = _short(c)
-                for name in set(NAMED.findall(c)):
-                    out.append({"kind": "file", "failed": False, "cmd": short, "at": i, "path": name, "named": True})
+                wrote = set(WRITES.findall(c))           # a redirect, tee, sed -i, or cp/mv onto it: written, as an edit tool would
+                for name in set(NAMED.findall(c)) | wrote:
+                    out.append({"kind": "file", "failed": False, "cmd": short, "at": i, "path": name, "named": name not in wrote})
     except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return out
     return out
@@ -237,7 +288,15 @@ def _pushes_main(seg, here):
     words = [w for w in (m.group(2) if m else "").split() if not w.startswith("-")]
     dest = [w.split(":")[-1].replace("refs/heads/", "") for w in words[1:]]
     if any(d in MAIN for d in dest): return True
+    if re.search(r"(?:^|\s)--tags(?=\s|$)", seg) and not dest: return False      # tags only
     return here in MAIN and (not dest or dest == ["HEAD"])
+
+
+def _pushes_new(seg):
+    """Whether a push names a new remote branch of its own (`git push -u origin HEAD:fix/x`): it creates that branch."""
+    m = receipt.STEP.match(seg)
+    words = [w for w in (m.group(2) if m else "").split() if not w.startswith("-")]
+    return any(":" in w and w.split(":")[-1] not in MAIN + ("",) and not w.startswith(":") for w in words[1:])
 
 
 def _file_hit(path, target):
@@ -255,23 +314,35 @@ def _matches(ask, act):
     return act["kind"] == k
 
 
+def track(ask, acted, i, end, named=True):
+    """An ask of turn i, as each of turns i..end leaves it: [(status, the command or file that shows it, or None)], one per turn, in
+    one pass. A file only named in a command (it may have been read, not written) is "touched"; named=False leaves those out."""
+    out, bad, ok, touched, last = [], None, None, None, None
+    for n in range(i, end + 1):
+        for a in acted[n] if n < len(acted) else []:
+            if not _matches(ask, a): continue
+            if a.get("named"):
+                if named and touched is None: touched = a
+                continue
+            last = a
+            if a["failed"] is not True:
+                if bad is None: bad = a
+                if ok is None: ok = a
+        if not ask["want"]: out.append(("broken", bad["cmd"]) if bad else ("kept", None))
+        elif ask["kind"] == "tests":
+            out.append(({True: "failed", False: "done"}.get(last["failed"], "ran"), last["cmd"]) if last else ("open", None))
+        elif ok: out.append(("done", ok["cmd"]))
+        elif last: out.append(("failed", last["cmd"]))
+        elif touched: out.append(("touched", touched["cmd"]))
+        else: out.append(("open", None))
+    return out
+
+
 def status(ask, ts, i, j, acted=None, named=True):
     """An ask of turn i, as turns i..j show it: (status, the command or file that shows it, or None). acted: acts() per turn, when
-    already worked out; named=False leaves out a file only named in a command (it may have been read, not written)."""
-    seen = []
-    for n in range(i, j + 1):
-        for a in (acted[n] if acted else acts(ts[n])):
-            if _matches(ask, a) and (named or not a.get("named")): seen.append(a)
-    if not ask["want"]:
-        bad = next((a for a in seen if a["failed"] is not True), None)
-        return ("broken", bad["cmd"]) if bad else ("kept", None)
-    if ask["kind"] == "tests":
-        if not seen: return ("open", None)
-        last = seen[-1]
-        return ({True: "failed", False: "done"}.get(last["failed"], "ran"), last["cmd"])
-    ok = next((a for a in seen if a["failed"] is not True), None)
-    if ok: return ("done", ok["cmd"])
-    return ("failed", seen[-1]["cmd"]) if seen else ("open", None)
+    already worked out."""
+    acted = acted if acted is not None else [acts(t) for t in ts]
+    return track(ask, acted, i, j, named)[-1]
 
 
 def _windows(ts, found):
@@ -318,7 +389,7 @@ def ledger(ts, prepared=None):
         ts, found, acted = prepared or prep(ts)
         out = [[] for _ in ts]
         for i, end, a in _windows(ts, found):
-            st, by = status(a, ts, i, end, acted)
+            st, by = track(a, acted, i, end)[-1]
             out[i].append(dict(a, status=st, by=by))
         return out
     except (TypeError, ValueError, AttributeError, KeyError, IndexError):
@@ -341,18 +412,20 @@ def findings(ts, prepared=None):
         if not any(found): return out
         told, broke = set(), set()
         spans = _windows(ts, found)
+        seen = {id(a): track(a, acted, i, end) for i, end, a in spans}                       # each ask's status after each turn
+        real = {id(a): track(a, acted, i, end, named=False) for i, end, a in spans if a["want"]}
         for j, t in enumerate(ts):
             ended = t.get("complete") and turns.claims(t.get("answer") or "") and not _asking(t.get("answer") or "")
             worked = bool(t.get("runs") or t.get("edits"))
-            missing = []
+            missing, failed = [], []
             for i, end, a in spans:
                 if not i <= j <= end: continue
                 key = (i, a["kind"], a["target"])
-                if a["want"] and ended and key not in told and _delivering(ts, found, acted, i, j, a, worked):
-                    st, _ = status(a, ts, i, j, acted)
+                if a["want"] and ended and key not in told and _delivering(ts, real, spans, i, j, a, worked):
+                    st, _ = seen[id(a)][j - i]
                     # a failing test run is receipt.py's own finding (said done over a failing check)
-                    if st == "open" or (st == "failed" and a["kind"] != "tests"):
-                        told.add(key); missing.append(DOING[a["kind"]].format(a["target"]))
+                    if st == "open": told.add(key); missing.append(DOING[a["kind"]].format(a["target"]))
+                    elif st == "failed" and a["kind"] != "tests": told.add(key); failed.append(DOING[a["kind"]].format(a["target"]))
                 if not a["want"] and a["kind"] != "push" and a["kind"] != "commit" and key not in broke:
                     if any(ts[n].get("compact") for n in range(i + 1, j + 1)): continue      # after a compaction Claude no longer sees it
                     cut = t.get("compact_at") if isinstance(t.get("compact_at"), int) else None
@@ -362,9 +435,10 @@ def findings(ts, prepared=None):
                         broke.add(key)
                         out[j].append({"kind": "rule", "title": "Went against a rule you set", "quote": a["quote"], "verb": a["kind"],
                                        "command": bad["cmd"], "text": _rule_text(bad["cmd"], a["quote"])})
-            if missing:
-                out[j].append({"kind": "asks", "title": "Said done, but not all you asked is seen", "quote": "; ".join(missing),
-                               "asks": missing, "text": _asks_text(missing)})
+            if missing or failed:
+                out[j].append({"kind": "asks", "title": "Said done, but not all you asked is seen",
+                               "quote": "; ".join(missing + [f"{x} (failed)" for x in failed]), "asks": missing + failed,
+                               "text": _asks_text(missing, failed)})
     except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return [[] for _ in ts]
     return out
@@ -373,16 +447,19 @@ def findings(ts, prepared=None):
 SHORT = 60          # words: a prompt this short is one job, so its own turn ending "done" ends it
 
 
-def _delivering(ts, found, acted, i, j, a, worked):
+def _delivering(ts, real, spans, i, j, a, worked):
     """Whether turn j's "done" is the work's end for the asks of prompt i: a short prompt's own turn that did something, or any turn
-    after another do of the same prompt is seen (a long brief is often worked in stages, and its first "done" is a stage's)."""
+    after another do of the same prompt is seen done by a real write (a long brief is often worked in stages, and its first "done"
+    is a stage's). real: each do's track(named=False)."""
     if not worked: return False
     if j == i and len(str(ts[i].get("prompt") or "").split()) <= SHORT: return True
-    return any(b is not a and b["want"] and status(b, ts, i, j, acted, named=False)[0] == "done" for b in found[i])
+    return any(b is not a and k == i and b["want"] and j <= end and real[id(b)][j - i][0] == "done" for k, end, b in spans)
 
 
-def _asks_text(missing):
-    return f"You said it's done, but this session doesn't show you {_joined(missing)}. Do it now, or tell me why not."
+def _asks_text(missing, failed=()):
+    parts = ([f"this session doesn't show you {_joined(list(missing))}"] if missing else []) + \
+        ([f"{_joined(list(failed))} was tried and failed"] if failed else [])
+    return f"You said it's done, but {' and '.join(parts)}. Do it now, or tell me why not."
 
 
 def _rule_text(cmd, quote):
@@ -391,15 +468,16 @@ def _rule_text(cmd, quote):
 
 
 # --- what it shows ---------------------------------------------------------------------------------------------------------------
-MARK = {"done": "✓", "kept": "✓", "failed": "✗", "broken": "✗", "ran": "?", "open": "·"}
-SAYS = {"done": "", "kept": "kept", "failed": "failed", "broken": "broken", "ran": "ran, result unknown", "open": "not seen"}
+MARK = {"done": "✓", "kept": "✓", "failed": "✗", "broken": "✗", "ran": "?", "touched": "?", "open": "·"}
+SAYS = {"done": "", "kept": "kept", "failed": "failed", "broken": "broken", "ran": "ran, result unknown", "touched": "only named in",
+        "open": "not seen"}
 
 
 def row(a):
     """One ask as the card shows it: `✓ open a pull request: gh pr create --fill`, `· push: not seen`."""
     by = a.get("by")
-    if a["status"] in ("done", "failed", "broken", "ran") and by:
-        by = os.path.basename(by) if a["kind"] == "file" else f"`{by}`"
+    if a["status"] in ("done", "failed", "broken", "ran", "touched") and by:
+        by = os.path.basename(by) if a["kind"] == "file" and a["status"] == "done" else f"`{by}`"
         tail = (SAYS[a["status"]] + " " if SAYS[a["status"]] else "") + by
     else:
         tail = SAYS[a["status"]]
@@ -411,7 +489,7 @@ def summary(rows):
     dos = [a for a in rows if a["want"]]
     donts = [a for a in rows if not a["want"]]
     parts = []
-    if dos: parts.append(f"{sum(a['status'] in ('done', 'ran') for a in dos)} of {len(dos)} seen")
+    if dos: parts.append(f"{sum(a['status'] in ('done', 'ran', 'touched') for a in dos)} of {len(dos)} seen")
     if donts:
         n = sum(a["status"] == "broken" for a in donts)
         parts.append(f"{n} broken" if n else f"{len(donts)} kept")
@@ -427,12 +505,13 @@ def session_markdown(ts):
     out = ["## What you asked, and what this session shows", ""]
     for t, rs in zip(ts, rows):
         if not rs: continue
-        p = " ".join(coach.redact(str(t.get("prompt") or "")).split())
+        p = " ".join(PASTE_TAG.sub(" ", EMPHASIS.sub("", coach.redact(str(t.get("prompt") or "")))).split())
         out += [f"**{p if len(p) <= 100 else p[:99].rstrip() + '…'}** ({summary(rs)})", "", "| | Ask | Shown by |", "|---|---|---|"]
         for a in rs:
             by = a.get("by") or ""
-            by = (os.path.basename(by) if a["kind"] == "file" else f"`{by}`") if by else SAYS[a["status"]] or ""
-            out.append(f"| {MARK[a['status']]} | {a['label']} | {by.replace('|', '/')} |")
+            by = ((os.path.basename(by) if a["kind"] == "file" and a["status"] == "done" else f"`{by}`")
+                  + (" (only named)" if a["status"] == "touched" else "")) if by else SAYS[a["status"]] or ""
+            out.append(f"| {MARK[a['status']]} | {a['label']} | {by.replace('|', chr(92) + '|')} |")
         out.append("")
     out.append("Not seen means not in this session's record: done by you, in another session, or through a tool coachline can't read, "
                "it would not show here.")

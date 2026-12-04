@@ -13,6 +13,8 @@ import coach, stackinfo, verdict
 SHAPE = 3      # the cache's turn fields: 2 adds runs, after_err, shell_edits, shell_edit_at, failed_edits, compact and compact_at;
                # 3 adds verdicts, branches and tools (the brief's evidence)
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# the other tool calls a turn keeps (brief.TOOLS reads them): a worktree, a pull request's creation or merge; not Read, Grep and the rest
+KEPT_TOOLS = re.compile(r"worktree|pull_?request|create_?pr\b|merge_?pr\b", re.I)
 SHELLS = ("shell", "bash", "sh", "zsh", "powershell", "pwsh")
 
 
@@ -81,8 +83,8 @@ def read(session):
       came during the turn, else None.
     - verdicts: one per run, what its output's test runner summaries said ("passed", "failed", verdict.of), else None.
     - branches: one per run, the git branch Claude Code recorded when Claude asked for it (gitBranch), else None.
-    - tools: the turn's other tool calls, in order, as [name, failed]: neither an edit tool nor a shell (EnterWorktree, an MCP
-      server's create_pull_request).
+    - tools: the turn's other tool calls that make a worktree or a pull request, in order, as [name, failed] (EnterWorktree, an MCP
+      server's create_pull_request); Read, Grep and the rest are not kept.
     Never raises."""
     out, calls, compacted = [], {}, False
     for p in _paths(session):
@@ -142,7 +144,7 @@ def read(session):
                             t["verdicts"].append(None)
                             t["branches"].append(r["gitBranch"] if isinstance(r.get("gitBranch"), str) and r["gitBranch"] else None)
                             if cid: calls.setdefault(cid, []).append(("run", t, ref))
-                        if not fp and not cs and isinstance(b.get("name"), str):
+                        if not fp and not cs and isinstance(b.get("name"), str) and KEPT_TOOLS.search(b["name"]):
                             ref = [b["name"], None]
                             t["tools"].append(ref)
                             if cid: calls.setdefault(cid, []).append(("tool", t, ref))

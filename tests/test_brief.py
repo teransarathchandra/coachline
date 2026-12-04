@@ -68,6 +68,20 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.kinds("git branch -D old"), [])
         self.assertEqual(self.kinds('echo "gh pr create; git push"'), [])           # quoted: nothing ran
 
+    def test_help_and_dry_runs_did_nothing(self):
+        for cmd in ("gh pr merge --help", "gh pr merge 3 -h", "gh pr create --dry-run", "git merge --help", "git checkout -b x --help",
+                    "git worktree add --help"):
+            self.assertEqual(self.kinds(cmd), [], cmd)
+
+    def test_more_ways_to_do_it(self):
+        self.assertEqual(self.kinds("gh api repos/o/r/pulls -f title=x -f head=b -f base=main"), [("pr", False, None)])
+        self.assertEqual(self.kinds("gh api -X PUT repos/o/r/pulls/3/merge"), [])           # the path must come first, as gh writes it
+        self.assertEqual(self.kinds("gh api repos/o/r/pulls/3/merge -X PUT"), [("merge", False, None)])
+        self.assertEqual(self.kinds("gh api repos/o/r/pulls"), [])                           # a read
+        self.assertEqual(self.kinds("git push -u origin HEAD:fix/new", "main"), [("push", False, False), ("branch", False, None)])
+        acts = brief.acts(turn(tools=[("EnterWorktree", None)]))
+        self.assertEqual([a["kind"] for a in acts], ["worktree", "branch"])
+
     def test_main(self):
         self.assertEqual(self.kinds("git commit -m x", "main"), [("commit", False, True)])
         self.assertEqual(self.kinds("git checkout -b feat && git commit -m x", "main"), [("branch", False, None), ("commit", False, False)])
@@ -80,11 +94,27 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.kinds("git push origin HEAD", "main"), [("push", False, True)])
         self.assertEqual(self.kinds("git push -u origin feat", "main"), [("push", False, False)])
         self.assertEqual(self.kinds("git commit -m x", None), [("commit", False, False)])                     # branch unknown
+        self.assertEqual(self.kinds("(cd ../wt && git commit -m x)", "main"), [("commit", False, False)])        # a subshell elsewhere
+        self.assertEqual(self.kinds("git --git-dir=../wt/.git commit -m x", "main"), [("commit", False, False)])
+        self.assertEqual(self.kinds("GIT_DIR=../wt/.git git commit -m x", "main"), [("commit", False, False)])
+        self.assertEqual(self.kinds("git switch - && git commit -m x", "feat"), [("commit", False, False)])       # back to: unknown
+        self.assertEqual(self.kinds("git push origin --tags", "main"), [("push", False, False)])
 
     def test_tests_and_their_result(self):
         self.assertEqual(self.kinds("python3 -m unittest 2>&1 | tail -3", verdict="failed"), [("tests", True, None)])
         self.assertEqual(self.kinds("pytest -q", failed=False), [("tests", False, None)])
-        self.assertEqual(self.kinds("npm run build | tail"), [])                      # a build is a check, not the tests
+        self.assertEqual(self.kinds("npm run build | tail"), [("tests", None, None)])   # a check: the tests may have run, result unknown
+        self.assertEqual(self.kinds("./run_tests.sh", failed=True), [("tests", True, None)])
+        self.assertEqual(self.kinds("bash scripts/test_all.sh | tail", verdict="passed"), [("tests", False, None)])
+        self.assertEqual(self.kinds("make check"), [("tests", None, None)])
+        self.assertEqual(self.kinds("ls", verdict="passed"), [("tests", False, None)])     # a runner's summary in the output
+
+    def test_a_file_only_named_is_touched_not_done(self):
+        ts = [turn("update README.md", runs=[("cat README.md", False)])]
+        a = brief.ledger(ts)[0][0]
+        self.assertEqual((a["status"], brief.row(a)), ("touched", "? update README.md: only named in `cat README.md`"))
+        self.assertEqual(brief.summary([a]), "1 of 1 seen")
+        self.assertEqual(brief.findings([dict(ts[0], answer="Done.")]), [[]])        # touched: never said to be unseen
 
     def test_tools_and_files(self):
         acts = brief.acts(turn(tools=[("EnterWorktree", None), ("mcp__github__create_pull_request", True), ("Read", None)],
@@ -93,7 +123,13 @@ class Evidence(unittest.TestCase):
         self.assertIn(("worktree", None, None), got)
         self.assertIn(("pr", True, None), got)
         self.assertIn(("file", False, "/p/CHANGELOG.md"), got)
-        self.assertIn(("file", False, "README.md"), got)                        # named in a command that worked
+        self.assertIn(("file", False, "README.md"), got)                        # written by cp onto it
+        self.assertFalse(next(a for a in acts if a.get("path") == "README.md").get("named"))
+        for cmd, wrote in (("printf 'x' >> CHANGELOG.md", True), ("echo x | tee -a docs/a.md", True), ("sed -i '' 's/a/b/' README.md", True),
+                           ("mv /tmp/n CHANGELOG.md", True), ("cat CHANGELOG.md", False), ("grep -n x README.md", False)):
+            name = cmd.split()[-1]
+            hit = [a for a in brief.acts(turn(runs=[(cmd, False)])) if a.get("path") == name]
+            self.assertEqual(bool(hit) and not hit[0]["named"], wrote, cmd)
         self.assertNotIn(("file", False, "docs/usage.md"), got)                  # the command failed
 
     def test_odd_turns(self):
@@ -198,6 +234,27 @@ class Findings(unittest.TestCase):
 
     def test_a_failed_merge_breaks_nothing(self):
         self.assertEqual(self.kinds([turn("Do not merge the PR.", runs=[("gh pr merge 1", True)])]), [[]])
+
+    def test_ordinary_phrasing_breaks_no_rule(self):
+        for prompt, run in (("Don't commit to main, use a worktree.", ("git worktree add ../w", False)),
+                            ("Don't worry, merge it.", ("gh pr merge 3", False)), ("No problem, merge the PR.", ("gh pr merge 3", False)),
+                            ("Don't ask me, use a worktree.", ("git worktree add ../w", False)),
+                            ("Don't merge.", ("gh pr merge --help", False))):
+            ts = [turn(prompt, runs=[run], answer="Done.")]
+            self.assertEqual([f for f in brief.findings(ts)[0] if f["kind"] == "rule"], [], prompt)
+
+    def test_a_tried_and_failed_ask_says_so(self):
+        ts = [turn("push it and open a PR", runs=[("git push", True), ("gh pr create", False)], answer="Done.")]
+        f = brief.findings(ts)[0][0]
+        self.assertEqual(f["text"], "You said it's done, but push was tried and failed. Do it now, or tell me why not.")
+
+    def test_a_long_session_stays_quick(self):
+        import time
+        ts = [turn("Create a branch. Push it, open a PR and update CHANGELOG.md. Do not merge the PR. Never commit to main. Run the tests.",
+                   runs=[("git checkout -b f", False)])]
+        ts += [turn("continue", runs=[("git status", False), ("pytest | tail", False)] * 30, answer="Done.") for _ in range(300)]
+        t = time.time(); receipt.receipts(ts)
+        self.assertLess(time.time() - t, 3)
 
     def test_odd_turns_never_raise(self):
         self.assertEqual(brief.findings([None, {}, {"prompt": 3}]), [[], [], []])

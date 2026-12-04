@@ -16,20 +16,20 @@ _N = r"[1-9]\d*"
 SUMMARIES = (
     # unittest: "FAILED (failures=2, errors=1)" alone is enough; "OK" only after its "Ran N tests in" line
     ("unittest", re.compile(r"^FAILED \((?:failures|errors|unexpected successes)=\d+[^)\n]*\)\s*$", re.M), lambda m: True),
-    ("unittest", re.compile(r"^Ran \d+ tests? in [\d.]+s\s*\n(?:\s*\n)*(OK|FAILED)\b[^\n]*$", re.M), lambda m: m.group(1) == "FAILED"),
+    ("unittest", re.compile(r"^Ran \d+ tests? in [\d.]+s[ \t]*\n(?:[ \t]*\n)*(OK|FAILED)\b[^\n]*$", re.M), lambda m: m.group(1) == "FAILED"),
     # pytest: "=== 2 failed, 10 passed in 1.20s ===", "10 passed, 1 skipped in 0.5s" (-q)
-    ("pytest", re.compile(r"^=*\s*(?:\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)(?:, )?)+ in [\d.]+s\b.*$", re.M),
+    ("pytest", re.compile(r"^=*[ \t]*(?:\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)(?:, )?)+ in [\d.]+s\b.*$", re.M),
      lambda m: bool(re.search(r"\b" + _N + r" (?:failed|errors?)\b", m.group(0)))),
     # bun test, which `claude plugin test` runs: " 97 pass" then " 0 fail" on lines of their own
-    ("bun", re.compile(r"^\s*(\d+) pass\s*\n\s*(\d+) fail\s*$", re.M), lambda m: m.group(2) != "0"),
+    ("bun", re.compile(r"^[ \t]*(\d+) pass[ \t]*\n[ \t]*(\d+) fail[ \t]*$", re.M), lambda m: m.group(2) != "0"),
     # jest "Tests:       1 failed, 12 passed, 13 total"; vitest "      Tests  1 failed | 12 passed (13)"
-    ("jest", re.compile(r"^\s*Tests:?\s+(?:\d+ \w+(?:,\s*|\s*\|\s*))*\d+ (?:passed|failed)\b.*$", re.M),
+    ("jest", re.compile(r"^[ \t]*Tests:?[ \t]+(?:\d+ \w+(?:,[ \t]*|[ \t]*\|[ \t]*))*\d+ (?:passed|failed)\b.*$", re.M),
      lambda m: bool(re.search(r"\b" + _N + r" failed\b", m.group(0)))),
     # mocha: "  12 passing (30ms)", then "  2 failing" when any failed
-    ("mocha", re.compile(r"^\s*\d+ passing \([\w.]+\)\s*$(?:\n\s*\d+ pending\s*$)?(?:\n\s*(\d+) failing\s*$)?", re.M),
+    ("mocha", re.compile(r"^[ \t]*\d+ passing \([\w.]+\)[ \t]*$(?:\n[ \t]*\d+ pending[ \t]*$)?(?:\n[ \t]*(\d+) failing[ \t]*$)?", re.M),
      lambda m: bool(m.group(1)) and m.group(1) != "0"),
     # go test: "ok  	pkg	0.01s" or "FAIL	pkg	0.02s" / a lone "FAIL"
-    ("go", re.compile(r"^(ok|FAIL)\s+\S+\s+(?:[\d.]+s|\(cached\)|\[[^\]]+\])\s*$|^(FAIL)\s*$", re.M),
+    ("go", re.compile(r"^(ok|FAIL)[ \t]+\S+[ \t]+(?:[\d.]+s|\(cached\)|\[[^\]]+\])[ \t]*$|^(FAIL)[ \t]*$", re.M),
      lambda m: "FAIL" in (m.group(1) or "", m.group(2) or "")),
     # cargo test: "test result: ok. 5 passed; 0 failed; ..." / "test result: FAILED. ..."
     ("cargo", re.compile(r"^test result: (ok|FAILED)\. \d+ passed; (\d+) failed\b.*$", re.M), lambda m: m.group(1) == "FAILED"),

@@ -60,3 +60,22 @@
 {"text": "Push later, when the review is done.", "asks": []}
 {"text": "Maybe open a PR.", "asks": []}
 {"text": "### Git and Pull Request Requirements", "asks": []}
+{"text": "Don't commit to main, use a worktree.", "asks": [["main", false, null]]}
+{"text": "Don't worry, merge it.", "asks": [["merge", true, null]]}
+{"text": "No worries, merge it.", "asks": [["merge", true, null]]}
+{"text": "No problem, merge it", "asks": [["merge", true, null]]}
+{"text": "Don't wait, merge it", "asks": [["merge", true, null]]}
+{"text": "Don't ask, merge it.", "asks": [["merge", true, null]]}
+{"text": "Never fear, merge the PR", "asks": [["merge", true, null]]}
+{"text": "Don't forget to push.", "asks": [["push", true, null]]}
+{"text": "Don't ask me, use a worktree.", "asks": [["worktree", true, null]]}
+{"text": "Don't make it complicated, create a worktree", "asks": []}
+{"text": "Don't, under any circumstances, merge", "asks": []}
+{"text": "Don't merge, but push it.", "asks": [["merge", false, null]]}
+{"text": "Create a branch protection rule", "asks": []}
+{"text": "Make a branch name generator", "asks": []}
+{"text": "Create a branch for each user", "asks": []}
+{"text": "Create a new branch of the tree widget", "asks": []}
+{"text": "Create a branch called fix/login and push it.", "asks": [["branch", true, null], ["push", true, null]]}
+{"text": "Run the tests manually, I'll push", "asks": []}
+{"text": "Run the tests in a separate terminal", "asks": []}
