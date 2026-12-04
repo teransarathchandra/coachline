@@ -1,0 +1,88 @@
+"""wasted.py - wasted turns, counted per 7 days so 0.19 can show it cut them. A wasted turn is one of:
+
+  interrupted   a turn you stopped                                       outcomes.jsonl, kind aborted
+  corrected     a follow-up saying the last answer missed               outcomes.jsonl, kind corrected
+  unproven      a turn that said done with no check after its edits     outcomes.jsonl, kind unproven (the done check)
+  re-explained  a new session's first prompt that repeats a task from another session in the same folder in the 7 days before
+
+Local only: outcomes keep a redacted head, history stays where Claude Code keeps it. Never raises on odd data.
+"""
+import time
+
+import coach, handoff, library
+
+DAY = 86400
+WEEK = 7 * DAY
+REEXPLAIN_WORDS = 8
+KINDS = (("aborted", "interrupted"), ("corrected", "corrected"), ("unproven", "unproven"))
+
+
+def _command(t):
+    return t.strip()[:1] in ("/", "!", "#")
+
+
+def _close(a, b):
+    return bool(a and b) and len(a & b) / len(a | b) >= library.MATCH
+
+
+def _from_library(text, folder):
+    same = coach.redact(text.strip())
+    return any(e.get("text") == same for e in library.entries(folder)) or library.match(text, folder) is not None
+
+
+def reexplained(rows, since, until):
+    """ts of each session's first prompt in [since, until) that re-explains a task: 8+ words, not a command, close (Jaccard >= MATCH)
+    to a prompt of another session in the same folder in the 7 days before it; not when the session started from Continue (the
+    prompt starts with "Goal:" or is close to a handoff of that folder) or the prompt is a saved Library prompt."""
+    first, out = {}, []
+    for r in rows:
+        if r[3] and r[3] not in first: first[r[3]] = r
+    handoffs = None
+    for ts, folder, text, session in sorted(first.values()):
+        if not since <= ts < until or _command(text) or len(coach.body(text).split()) < REEXPLAIN_WORDS: continue
+        if text.lstrip().lower().startswith("goal:"): continue
+        w = library.words(text)
+        if not any(r[1] == folder and r[3] != session and ts - WEEK <= r[0] < ts and _close(w, library.words(r[2])) for r in rows): continue
+        if handoffs is None: handoffs = handoff.records()
+        if any(h.get("folder") == folder and h["ts"] <= ts and _close(w, library.words(h["text"])) for h in handoffs): continue
+        if _from_library(text, folder): continue
+        out.append(ts)
+    return out
+
+
+def count(rows, since, until, outs=None):
+    """{"interrupted", "corrected", "unproven", "reexplained", "total", "prompts"} in [since, until). prompts: history rows there that
+    are not commands and are scorable. outs: outcomes already read (else read here)."""
+    if outs is None: outs = coach.outcomes((until - since) / DAY + 1, until)
+    c = {name: sum(1 for o in outs if o.get("kind") == kind and since <= o["ts"] < until) for kind, name in KINDS}
+    c["reexplained"] = len(reexplained(rows, since, until))
+    c["total"] = sum(c.values())
+    c["prompts"] = sum(1 for r in rows if since <= r[0] < until and not _command(r[2]) and coach.scorable(r[2].strip()))
+    return c
+
+
+def _change(now_rate, then_rate):
+    pct = round((now_rate / then_rate - 1) * 100)
+    return "(no change)" if pct == 0 else f"(−{-pct}%)" if pct < 0 else f"(+{pct}%)"
+
+
+def line(rows, now=None):
+    """"this week: 3 wasted turns (−40%)": the last 7 days, compared with the 7 before as a rate per prompt. None with no prompts this
+    week. The change only once the oldest 0.19 (v 2) outcome is 14+ days old and last week had prompts and wasted turns."""
+    now = time.time() if now is None else now
+    outs = coach.outcomes(coach.OUTCOME_DAYS, now)
+    this, last = count(rows, now - WEEK, now, outs), count(rows, now - 2 * WEEK, now - WEEK, outs)
+    if not this["prompts"]: return None
+    n = this["total"]
+    s = f"this week: {n} wasted turn{'' if n == 1 else 's'}"
+    v2 = [o["ts"] for o in outs if o.get("v") == 2]
+    if v2 and min(v2) <= now - 2 * WEEK and last["prompts"] and last["total"]:
+        s += " " + _change(n / this["prompts"], last["total"] / last["prompts"])
+    return s
+
+
+def weeks(rows, n=8, now=None):
+    """count() for each of the last n 7-day windows, newest first, each with its "start"."""
+    now = time.time() if now is None else now
+    outs = coach.outcomes(n * 7 + 1, now)
+    return [dict(count(rows, now - (i + 1) * WEEK, now - i * WEEK, outs), start=now - (i + 1) * WEEK) for i in range(n)]
