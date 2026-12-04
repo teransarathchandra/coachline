@@ -31,8 +31,34 @@ MENTION = {"push": re.compile(r"\b(?:force[- ])?push(?:es|ed|ing)?\b", re.I), "c
 # a command step that pushes or commits: env and sudo prefixes allowed, git's own options before the verb; never a heredoc's body,
 # an echo or a grep of the words, a dry run, or git commit-tree
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?(?:\n\2[ \t]*(?=\n|$)|\Z)", re.S)
-STEP = re.compile(r"^(?:\w+=\S*\s+|env\s+|sudo\s+|time\s+|command\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*(push|commit)(?=\s|$)(.*)$", re.S)
+# (a shell variable before the verb holds git's options: git "${ID[@]}" commit)
+STEP = re.compile(r"^(?:\w+=\S*\s+|env\s+|sudo\s+|time\s+|command\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+|--[\w-]+(?:=\S+)?\s+"
+                  r"|\"?\$\{?\w+(?:\[@\])?\}?\"?\s+)*(push|commit)(?=\s|$)(.*)$", re.S)
 DRY = {"push": re.compile(r"(?:^|\s)(?:--dry-run|-n)(?=\s|$)"), "commit": re.compile(r"(?:^|\s)--dry-run(?=\s|$)")}
+
+
+# a check on a receipt: a test, typecheck, lint or build runner. Narrower than turns.ran (the done check's "ran anything that proves
+# it"): a failing one-liner, a script or a deploy after the last edit is not a failed check, so the receipt never cries wolf over one
+TOOLS = r"(?:pytest|tox|nox|mypy|pyright|tsc|jest|vitest|eslint|mocha|rspec|phpunit|flake8|pylint|playwright|cypress|ava)"
+CHECK = re.compile(
+    r"^(?:" + TOOLS + r"(?:\s|$)"
+    r"|(?:ruff|biome)\s+check\b"
+    r"|python\d*(?:\.\d+)?\s+-m\s+(?:pytest|unittest|mypy|ruff|flake8|pylint|tox|nox|pyright)\b|py\s+-3\s+-m\s+(?:pytest|unittest)\b"
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|build|lint|typecheck|type-check|check|tsc)(?:[:\w-]*)(?:\s|$)"
+    r"|(?:npx|bunx|pnpm\s+(?:exec|dlx)|yarn\s+dlx)\s+(?:\S+\s+)*?" + TOOLS + r"(?:\s|$)"
+    r"|go\s+(?:test|vet|build)\b|cargo\s+(?:test|build|check|clippy)\b|dotnet\s+(?:test|build)\b"
+    r"|mvn\s+(?:\S+\s+)*?(?:test|verify|package|compile)\b|\.?/?gradlew?\s+(?:\S+\s+)*?(?:test|build|check)\b"
+    r"|make(?:\s+-\S+)*(?:\s+(?:test|check|build|lint|all|ci)\b(?:\s|$)|\s*$)"
+    r"|deno\s+test\b|(?:swift|flutter|dart)\s+test\b|swift\s+build\b|claude\s+plugin\s+test\b)", re.I)
+
+
+def is_check(command):
+    """Whether a shell command ran a test, typecheck, lint or build step (any of its steps; env, sudo and runner wrappers allowed)."""
+    if not isinstance(command, str): return False
+    for seg in re.split(r"&&|\|\||[;|\n]", HEREDOC.sub(" ", command)):
+        seg = turns.WRAPPER.sub("", turns.PREFIX.sub("", seg.strip()))
+        if seg and CHECK.match(seg): return True
+    return False
 
 
 def _sentences(text):
@@ -116,7 +142,7 @@ def _one(t, carried):
         if isinstance(f, str) and f not in files: files.append(f)
     r["files"] = len(files)
     runs = [x for x in (t.get("runs") or []) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
-    checks = [(c, e) for c, e in runs if turns.ran(c)]
+    checks = [(c, e) for c, e in runs if is_check(c)]
     r["checks"] = len(checks); r["failed"] = sum(1 for _, e in checks if e is True); r["passed"] = sum(1 for _, e in checks if e is False)
     if checks and checks[-1][1] is not None: r["last"] = "failed" if checks[-1][1] else "passed"
     broke = {}
@@ -125,7 +151,7 @@ def _one(t, carried):
             r["committed" if verb == "commit" else "pushed"] = True
             if verb in active and verb not in broke: broke[verb] = (c, e is True)
     # said done, though the last check after the last edit failed (the done check speaks when no check ran at all)
-    after = [(c, e) for c, e in zip(t.get("after_edit") or [], t.get("after_err") or []) if isinstance(c, str) and turns.ran(c)]
+    after = [(c, e) for c, e in zip(t.get("after_edit") or [], t.get("after_err") or []) if is_check(c)]
     if (t.get("complete") and after and after[-1][1] is True and turns.claims(t.get("answer") or "")
             and any(turns._counts(p) for p in t.get("edits") or [] if isinstance(p, str))):
         cmd = _short(after[-1][0])

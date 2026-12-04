@@ -51,13 +51,35 @@ class Commands(unittest.TestCase):
             "git push": {"push"}, "git push origin main": {"push"}, "git -C /w/repo push -u origin x": {"push"},
             "git commit -m 'x'": {"commit"}, "git add . && git commit -m x && git push": {"commit", "push"},
             "env GIT_TRACE=1 git push": {"push"}, "sudo git push": {"push"}, "cd repo; git push --force-with-lease": {"push"},
-            "git -c user.name=x commit -m y": {"commit"},
+            "git -c user.name=x commit -m y": {"commit"}, 'git "${ID[@]}" commit -q -m x': {"commit"}, "git $OPTS push": {"push"},
+            "git --no-pager -C x push": {"push"}, 'git "$(pwd)" status': set(),
             "echo git push": set(), "grep -n 'git push' README.md": set(), "git commit --dry-run": set(),
             "git push --dry-run": set(), "git push -n origin": set(), "git log --oneline": set(), "git status": set(),
             "cat <<'EOF' > notes.md\ngit push\nEOF": set(), "cat <<EOF\ngit commit -m x\nEOF\nls": set(),
             "git commit-tree abc": set(), "gh pr create": set(), "": set(),
         }
         self.assertEqual({c: receipt.ran(c) for c in cases}, cases)
+
+
+class Checks(unittest.TestCase):
+    """What counts as a check on a receipt: a test, typecheck, lint or build runner, never a script, a one-liner or a deploy."""
+    def test_checks(self):
+        yes = ["pytest", "pytest tests/test_x.py -q", "python3 -m pytest", "python -m unittest discover -s tests", "npm test",
+               "npm run test:unit", "pnpm run build", "yarn lint", "bun test", "npx tsc --noEmit", "npx -y -p typescript@5.6.3 tsc --noEmit -p .",
+               "npx vitest run", "tsc -p .", "mypy scripts", "ruff check .", "eslint src", "go test ./...", "go vet ./...",
+               "cargo test", "cargo clippy", "make", "make test", "make check", "mvn verify", "./gradlew build", "dotnet test",
+               "uv run pytest", "cd web && npm test", "CI=1 npm test", "claude plugin test .", "jest --ci", "rspec", "deno test",
+               "swift test", "flutter test"]
+        no = ["python3 -", "python3 -c 'print(1)'", "python scripts/coach.py --doctor", "node -e 'x'", "node build.js", "./deploy.sh",
+              "npx prettier --write .", "make clean", "make install", "npm install", "npm run dev", "npm start", "ls", "git status",
+              "cat <<'E' | python3 -\nprint(1)\nE", "grep -n pytest README.md", "echo npm test", "pip install pytest", ""]
+        self.assertEqual([c for c in yes if not receipt.is_check(c)], [])
+        self.assertEqual([c for c in no if receipt.is_check(c)], [])
+
+    def test_a_failing_one_liner_after_the_edit_is_no_failed_check(self):
+        t = turn(edits=["/p/a.py"], runs=[("pytest", False), ("python3 -c 'import a'", True)], after=0, answer="Done.")
+        r = receipt.receipts([t])[0]
+        self.assertEqual((r["checks"], r["failed"], r["findings"]), (1, 0, []))
 
 
 class Receipts(unittest.TestCase):
