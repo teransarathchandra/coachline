@@ -21,7 +21,7 @@ Design and evidence: `docs/superpowers/specs/2026-12-05-your-asks-design.md`.
 | Usage research | Claude, scripts over the author's transcripts (aggregates only) | Turn lengths, gaps, concurrency, check results, the 30 git/PR sentences the author actually writes |
 | Market research | Claude, web search | Agent View; the "done is a claim" literature; no local tool checks asks |
 | Strategy check | Advisor model, before any code | Confirmed the direction; flagged context-mode hiding output, standing tsc errors, the `runs` shape, wording "not seen", this session as a fixture |
-| Build and replay | Claude | Two modules, integration, 57 new tests (56 Python, 1 pane), replays after each change |
+| Build and replay | Claude | Two modules, integration, 58 new tests (57 Python, 1 pane), replays after each change |
 | Fresh-context review | A separate reviewer agent, read-only, saw only the diff and the brief | See E |
 
 Disagreements and how they were settled:
@@ -51,8 +51,8 @@ All 34 sessions with a transcript, 253 turns (`turns.read`, nothing written or s
 
 | Measure | Before | After |
 |---|---|---|
-| Checks with a known result | 0 of 258 | 186 of 275 (108 passed, 78 failed); the count grows with this session's own runs |
-| Turns with checkable asks | (none read) | 17, with 27 asks: 14 done, 2 ran, 1 only named, 7 kept, 3 not seen |
+| Checks with a known result | 0 of 258 | 187 of 276 (109 passed, 78 failed); the count grows with this session's own runs |
+| Turns with checkable asks | (none read) | 17, with 27 asks: 15 done, 1 ran, 1 only named, 7 kept, 3 not seen |
 | Findings | 1 (a push after "raise the pr", counted against an earlier "never push") | **0** |
 
 Every *not seen*, *broken* and finding was checked by hand against its transcript: the 3 *not seen* are a pull request that one
@@ -80,6 +80,12 @@ command, followed by a pass, reads as passed (a miss, never a false finding); a 
 
 The reviewer confirmed no crash under fuzzing, the verdicts and branches line up with their commands even when results arrive late,
 old caches are re-read, nothing unredacted is cached, and no finding is doubled with receipt.py's own rules.
+
+The advisor model's last pass found two more false statuses, both fixed with tests: `tail -5 test.log` read as a passing test run
+(tail's exit status), and `GH_TOKEN=$(gh auth token) gh pr create` read as nothing (the assignment hid the step).
+
+Final checks: `python3 -m unittest discover -s tests` 605 OK, 1 skipped; `claude plugin test .` 99/99; `claude plugin validate .`
+passed with the same warnings as main; tsc 5.6.3: 34 errors, all in `hooks/coachline.test.ts` and all on main before.
 
 ## F. Honest limits
 
