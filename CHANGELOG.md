@@ -2,13 +2,15 @@
 
 All notable changes to coachline. Versions follow [semantic versioning](https://semver.org); the version lives in `.claude-plugin/plugin.json`.
 
-## 0.19.0 (2026-12-04)
-
-Proof and handoff: hand a thread to the next session, prove work is done before you move on, and see how many turns were wasted each week.
+## Unreleased
 
 - **Quieter analysis**: Claude analyses a prompt only when it lacks something (a complaint, a vague prompt, a risky change with no limits), no longer every prompt of 6 words or more. Commands, replies, bare pastes and clear prompts are skipped, and their card says why. On one heavy user's last 30 days that is 31% of typed prompts instead of 53%. `/coach doctor` shows how many analyses you used or copied, and how many skipped prompts were followed by a correction.
 - **Privacy**: redaction now covers private keys, passwords in URLs, `github_pat_`, Google and npm keys, any `Authorization:` header, quoted key values and the user name in home paths. coachline's files are readable by you only on macOS and Linux. A drafted skill's name and description can no longer add frontmatter keys.
 - **Library at home**: in a folder that is no project, the Library and the "similar prompt worked before" hint draw on every project's saved prompts (except those in `llm-off.txt`).
+
+## 0.19.0 (2026-12-04)
+
+Proof and handoff: hand a thread to the next session, prove work is done before you move on, and see how many turns were wasted each week.
 
 - **Hold rewrite** (`/coach hold rewrite`): the first Enter does not start Claude; your prompt goes back in the box while Claude writes a better version, which lands in the box with its `[ASK: …]` gaps in bold and in the panel as **Not sent yet**. The next Enter sends what the box holds. Short replies, commands, prompts with an image and prompts sent while Claude works go straight through. The sent prompt is not analysed a second time. It works with Claude analysis on or off (turning it on is your yes to Claude seeing each prompt); a project in `llm-off.txt` holds vague prompts only.
 
