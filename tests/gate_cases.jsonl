@@ -1,0 +1,43 @@
+{"text": "still not working", "reason": "complaint"}
+{"text": "it's broken again", "reason": "complaint"}
+{"text": "the test still fails in tests/test_x.py:42 with KeyError", "reason": "complaint"}
+{"text": "login doesn't work on safari", "reason": "complaint"}
+{"text": "that's wrong, the total is off by one", "reason": "complaint"}
+{"text": "the build failed", "reason": "complaint"}
+{"text": "/clear", "reason": "command"}
+{"text": "/compact", "reason": "command"}
+{"text": "/resume", "reason": "command"}
+{"text": "/coach", "reason": "command"}
+{"text": "/superpowers:brainstorming", "reason": "command"}
+{"text": "yes", "reason": "reply"}
+{"text": "ok go ahead", "reason": "reply"}
+{"text": "merge it", "reason": "reply"}
+{"text": "continue", "reason": "reply"}
+{"text": "Sounds good, proceed.", "reason": "reply"}
+{"text": "commit and push", "reason": "reply"}
+{"text": "lgtm", "reason": "reply"}
+{"text": "[Pasted text #1 +40 lines]", "reason": "paste"}
+{"text": "[Pasted text #2 +200 lines] ", "reason": "paste"}
+{"text": "[Pasted text #1 +12 lines] this", "reason": "paste"}
+{"text": "fix it", "reason": "vague"}
+{"text": "make it better", "reason": "vague"}
+{"text": "clean this up properly", "reason": "vague"}
+{"text": "no, I meant the header", "reason": "vague"}
+{"text": "直して", "reason": "vague"}
+{"text": "improve the website so it looks premium", "reason": "vague"}
+{"text": "do the same for the other one", "reason": "vague"}
+{"text": "/grill-me make the app better", "reason": "vague"}
+{"text": "In scripts/library.py, make match() rank this project's prompts first; done when tests/test_library.py passes", "reason": "clear"}
+{"text": "Rename getUserById to findUser in src/users.ts and update its 3 callers", "reason": "clear"}
+{"text": "Add a --dry-run flag to scripts/setup.py that prints the settings.json change instead of writing it", "reason": "clear"}
+{"text": "[Pasted text #1 +40 lines] why does this fail", "reason": "clear"}
+{"text": "Bump the CI matrix in .github/workflows/ci.yml to Python 3.14", "reason": "clear"}
+{"text": "Read docs/usage.md and list the commands it documents that /coach no longer has", "reason": "clear"}
+{"text": "Write a unit test in tests/test_privacy.py for coach.redact covering PEM keys", "reason": "clear"}
+{"text": "https://github.com/acme/widget/issues/42 summarise this issue", "reason": "clear"}
+{"text": "Open PR #61 and check whether the CHANGELOG entry matches the diff", "reason": "clear"}
+{"text": "handle this carefully and make it good for all the customers we have, newer one", "reason": "vague"}
+{"text": "the signup form doesn’t work when I click submit on mobile", "reason": "complaint"}
+{"text": "このページをもっと良くしてください", "reason": "vague"}
+{"text": "esto sigue sin funcionar después del último cambio en el login", "reason": "vague"}
+{"text": "ログインがまだ動かない、前回の修正のあとも同じエラーが出る", "reason": "vague"}

@@ -22,14 +22,22 @@ BUILTIN = re.compile(r"^/(add-dir|agents|bug|clear|compact|config|context|cost|d
                      r"terminal-setup|theme|upgrade|usage|vim)(\s|$)", re.I)
 
 _SECRETS = [
+    (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "<private-key>"),
+    (r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]*:[^\s/@]+@", r"\1<credentials>@"),          # postgres://user:pass@host
     (r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>"),
     (r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<guid>"),
     (r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b", "<jwt>"),
     (r"\b(sk|pk|ghp|gho|ghs|xox[bap]|AKIA)[-_A-Za-z0-9]{16,}", "<key>"),
+    (r"\b(github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})", "<key>"),
+    (r"(?i)\b(authorization)\s*:\s*(?:[A-Za-z]+\s+)?[A-Za-z0-9._~+/=-]{12,}", r"\1: <token>"),
     (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}", "<token>"),
     (r"(?i)\b(password|passwd|pwd|secret|accountkey|sharedaccesskey|api[_-]?key|token)\s*[=:]\s*\S+", "<secret>"),
     (r"(?i)\b\w*_(password|passwd|pwd|secret|token|key)\w*\s*[=:]\s*\S+", "<secret>"),          # DB_PASSWORD=…, GITHUB_TOKEN: …
     (r"(?i)\b(password|passcode|passphrase|pin)\s+(is|was)\s+\S+", "<secret>"),
+    (r"\b(?:[A-Za-z0-9]*[_-]|[a-z0-9]+(?=[A-Z]))?(?:[Kk]ey|KEY|[Ss]ecret|SECRET|[Tt]oken|TOKEN)\s*[=:]\s*(['\"])"
+     r"(?=[^'\"\s]*\d)(?=[^'\"\s]*[A-Za-z])[^'\"\s]{8,}\1", "<secret>"),          # apiKey: 'sk3j…', STRIPE_KEY: "…"; never keyframes: 'x'
+    (r"(?<![\w.:/~-])(?:/Users|/home)/[^/\s]+(?=/)", "~"),                                                 # the user name in a home path
+    (r"(?i)(?<![\w\\])[A-Z]:\\Users\\[^\\\s]+(?=\\)", "~"),
 ]
 
 def redact(t):
@@ -200,6 +208,7 @@ def sync_transcript(session, rows):
     with open(prompts_path(), "a", encoding="utf-8") as f:
         for ms, proj, text in new:
             f.write(json.dumps({"display": text, "pastedContents": {}, "timestamp": ms, "project": proj, "sessionId": session}) + "\n")
+    private(prompts_path())
     return True
 
 def scorable(t):
@@ -371,9 +380,122 @@ def copy_text(text):
         return "terminal (OSC 52)"
     return None
 
+# --- the gate: which prompts Claude analyses (0.20). Length was the old test, and it was backwards: long, concrete prompts got advice
+# they did not need, short vague ones none. Now Claude sees a prompt that lacks something; the rest show the meter and keep Analyse.
+GATE_REASONS = ("complaint", "command", "reply", "paste", "vague", "clear")
+GATE_T = 0.85  # the vagueness score from which a prompt is analysed: with GATE_RULES, 31% of the author's typed prompts over 30 days
+GATE_RULES = ("no-vague", "dont-touch", "rejection-loop")   # need Claude: what 'good' means, what must not change, why the last try
+                                                            # missed. done-when and evidence have their fix on the card already
+COMPLAINT = re.compile(r"\b(still|again|broken|wrong|not working|(does|is|are|did|do)n['\u2019]?t work(ing)?|fail(s|ed|ing))\b", re.I)
+REPLY = re.compile(r"^(y|yes|yep|yeah|no|nope|ok|okay|sure|fine|continue|go( ahead| on)?|do it|proceed|ship it|lgtm|thanks|thank you|"
+                   r"(sounds|looks) good|approved?|perfect|great|next|merge( it)?|commit( it)?|push( it)?)\b[\w\s,.!']{0,30}$", re.I)
+BARE_COMMAND = re.compile(r"^/[\w:.-]+$")
+
+ENGLISH = re.compile(r"\b(the|a|an|to|in|of|for|and|or|it|this|that|is|with|on|from|so|my|me|please|add|fix|make|use|write|run|check)\b", re.I)
+
+def unreadable(b):
+    """True for a prompt the English-only signals cannot judge: mostly letters outside ASCII (Japanese, Chinese, Korean, Cyrillic…),
+    or four words or more with none of the commonest English ones (Spanish, German…)."""
+    letters = [c for c in b if c.isalpha()]
+    if not letters: return False
+    if sum(not c.isascii() for c in letters) > 0.3 * len(letters): return True
+    return len(b.split()) >= 4 and not ENGLISH.search(b)
+
+def gate(text, fails):
+    """(analyse, reason) for one prompt; first match wins. Never sends anything: the autopilot reads it."""
+    t = text.strip(); b = body(t)
+    if COMPLAINT.search(b): return True, "complaint"
+    if BUILTIN.match(t) or BARE_COMMAND.match(t): return False, "command"
+    if REPLY.match(b) and not is_correction(b) and len(b.split()) <= 6: return False, "reply"
+    if PASTE.search(t) and len(b.split()) < 3: return False, "paste"
+    if any(f in GATE_RULES for f in fails) or vagueness(t) >= GATE_T: return True, "vague"
+    if unreadable(b): return True, "vague"              # its signal words are English: a prompt it cannot read is never 'clear'
+    return False, "clear"
+
+def gate_verdict(text, fails):
+    """gate(), but never raises: if the gate itself breaks, analyse (the old behaviour, never a silent skip)."""
+    try: return gate(text, fails)
+    except Exception: return True, "vague"
+
 def advisable(text, fails):
-    """Worth an LLM call: a rule fired, or it is long enough to be a real task (not 'continue' or 'yes')."""
-    return bool(fails) or len(body(text).split()) >= 6
+    """Worth an LLM call (the gate's verdict)."""
+    return gate_verdict(text, fails)[0]
+
+# --- what the gate decided and what you did with the analysis: keys, reasons and events only, never a prompt's text ----------------
+GATE_KEEP = 5000   # gate.jsonl keeps its newest lines (cut at session start)
+ACTED = ("use", "copy")
+
+def gate_path():
+    return os.path.join(STATE, "gate.jsonl")
+
+def _gate_lines():
+    try:
+        with open(gate_path(), encoding="utf-8", errors="replace") as f: lines = f.readlines()
+    except OSError: return []
+    out = []
+    for l in lines:
+        try: d = json.loads(l)
+        except ValueError: continue                   # a line cut short by a crash: the rest still counts
+        if isinstance(d, dict) and isinstance(d.get("key"), str): out.append(d)
+    return out
+
+def log_decision(key, analyse, reason, now=None):
+    """The gate's verdict on one prompt, once per prompt. False when it was logged already. Read as text, not parsed: the autopilot
+    calls this on every refresh, and a key search over a few hundred KB costs well under a millisecond."""
+    try:
+        with open(gate_path(), encoding="utf-8", errors="replace") as f:
+            if f'"key": {json.dumps(key)}, "event": "' in f.read(): return False
+    except OSError: pass
+    append_line(gate_path(), json.dumps({"v": 1, "ts": time.time() if now is None else now, "key": key,
+                                         "event": "analyse" if analyse else "skip", "reason": reason}))
+    return True
+
+def log_acted(key, event, now=None):
+    """Use or Copy of a prompt's analysis (the enhanced prompt)."""
+    if event not in ACTED: raise ValueError(event)
+    append_line(gate_path(), json.dumps({"v": 1, "ts": time.time() if now is None else now, "key": key, "event": event}))
+
+def gate_stats(now=None, days=14):
+    """The two numbers the quiet core is judged by, from this machine's files. analysed: an analysis finished (advice in
+    rewrites.jsonl); acted: Use or Copy of one; missed: a skipped prompt followed, within the next two prompts of its session, by
+    a correction or a complaint. Hold rewrites are counted apart: they happen before send and are not gated."""
+    now = time.time() if now is None else now; since = now - days * 86400
+    rows = [r for r in load_full(HIST) if since <= r[0] <= now]
+    keys = [prompt_key(r) for r in rows]
+    decided, acted = {}, set()
+    for d in _gate_lines():
+        if d.get("event") in ("analyse", "skip"): decided.setdefault(d["key"], d["event"])
+        elif d.get("event") in ACTED: acted.add(d["key"])
+    advised = set()
+    try:
+        with open(REWRITES, encoding="utf-8") as f:
+            for l in f:
+                try: d = json.loads(l)
+                except ValueError: continue
+                if isinstance(d, dict) and d.get("advice"): advised.add(d.get("key"))
+    except OSError: pass
+    by_session = collections.defaultdict(list)
+    for r, k in zip(rows, keys): by_session[r[3]].append((r, k))
+    missed = 0
+    for seq in by_session.values():
+        for i, (_r, k) in enumerate(seq):
+            if decided.get(k) != "skip": continue
+            if any(is_correction(n[2]) or gate_verdict(n[2], [])[1] == "complaint" for n, _ in seq[i + 1:i + 3]): missed += 1
+    rewrites = 0
+    try:
+        with open(os.path.join(STATE, "drafts.jsonl"), encoding="utf-8") as f:
+            for l in f:
+                try: rewrites += since <= float(json.loads(l).get("ts", 0)) <= now
+                except (ValueError, TypeError, AttributeError): continue
+    except OSError: pass
+    analysed = [k for k in keys if k in advised]
+    return {"days": days, "prompts": len(rows), "analysed": len(analysed), "acted": sum(k in acted for k in analysed),
+            "skipped": sum(decided.get(k) == "skip" for k in keys), "missed": missed, "rewrites": rewrites}
+
+def gate_line(s):
+    pct = f" ({s['analysed'] * 100 // s['prompts']}%)" if s["prompts"] else ""
+    return (f"quiet core, last {s['days']} days: {s['prompts']} prompts · {s['analysed']} analysed{pct} · acted on {s['acted']} of "
+            f"{s['analysed']} · {s['skipped']} skipped · {s['missed']} missed · {s['rewrites']} hold rewrites")
 
 # --- Claude-driven analysis, started by the panel in detached background processes ------------------
 ALIVE = os.path.join(STATE, "watch.alive")  # watch.py touches this every second while it is open
@@ -420,12 +542,37 @@ def record_outcome(kind, prompt, now=None, key=None):
     append_line(OUTCOMES, line)
     return True
 
+def _ours(path):
+    """True for a path under coachline's state folder: only those files get coachline's modes (never Claude's settings.json)."""
+    try: return os.path.realpath(path).startswith(os.path.realpath(STATE) + os.sep)
+    except (OSError, ValueError): return False
+
+def private(path):
+    """Readable by you only (0600), for coachline's own files; nothing on Windows or outside the state folder. Never raises."""
+    if os.name == "nt" or not _ours(path): return
+    try: os.chmod(path, 0o600)
+    except OSError: pass
+
+def tighten():
+    """The state folder and its folders 0700, its files 0600 (files kept before 0.20 were made with the default umask).
+    Returns how many it changed."""
+    if os.name == "nt" or not os.path.isdir(STATE): return 0
+    n = 0
+    for root, dirs, files in os.walk(STATE):
+        for p, want in [(root, 0o700)] + [(os.path.join(root, f), 0o600) for f in files]:
+            try:
+                st = os.lstat(p)
+                if os.path.islink(p) or (st.st_mode & 0o777) == want: continue
+                os.chmod(p, want); n += 1
+            except OSError: pass
+    return n
+
 def append_line(path, line):
     """Append one line whole while other processes append too. POSIX O_APPEND writes are atomic; Windows seeks then writes, so
     there the first byte is locked around the write (msvcrt.locking retries for up to ~10 s, then raises)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = (line + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600 if _ours(path) else 0o644)
     try:
         if os.name != "nt": os.write(fd, data); return
         import msvcrt
@@ -462,14 +609,14 @@ def _rewrite(path, keep):
     """Rewrite a line log with keep(lines) -> lines, unless a line was appended meanwhile (then next time). Never raises."""
     try:
         size = os.path.getsize(path)
-        with open(path, encoding="utf-8") as f: lines = f.readlines()
+        with open(path, encoding="utf-8", errors="replace") as f: lines = f.readlines()
     except OSError: return
     kept = keep(lines)
     if kept == lines: return
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f: f.writelines(kept)
-        if os.path.getsize(path) == size: _replace(tmp, path)
+        if os.path.getsize(path) == size: _replace(tmp, path); private(path)
     except OSError: pass
     finally:
         try: os.remove(tmp)
@@ -488,6 +635,7 @@ def _recent(cut):
 def sweep(now=None):
     """SessionStart housekeeping: delete stale per-tab / per-session files and cut rewrites.jsonl to its newest REWRITES_KEEP lines.
     The shared files (watch.alive, current-session.json, ...) and your settings are never touched. Returns the names removed."""
+    tighten()
     cut = (time.time() if now is None else now) - STALE_DAYS * 86400; gone = []
     def tab_in_use(p):                               # current-session-<tab>.json lives as long as its tab's panel does
         return panel_alive(max_age=STALE_DAYS * 86400, tab=os.path.basename(p)[len("current-session-"):-len(".json")])
@@ -497,6 +645,7 @@ def sweep(now=None):
                 if os.path.getmtime(p) < cut and not (pat.startswith("current-session") and tab_in_use(p)): os.remove(p); gone.append(os.path.basename(p))
             except OSError: pass
     _rewrite(REWRITES, lambda lines: lines[-REWRITES_KEEP:])
+    _rewrite(gate_path(), lambda lines: lines[-GATE_KEEP:])
     import drafts
     _rewrite(DRAFTS, lambda lines: lines[-drafts.KEEP:])
     _rewrite(OUTCOMES, _recent((time.time() if now is None else now) - OUTCOME_DAYS * 86400))
@@ -554,7 +703,7 @@ def write_json(path, d, stamp=True, indent=None):
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, indent=indent)
-        _replace(tmp, path)
+        _replace(tmp, path); private(path)
     except BaseException:
         try: os.remove(tmp)
         except OSError: pass
@@ -710,7 +859,7 @@ def _save(key, res):
         if res.get("discovery"): rec["discovery"] = res["discovery"]
     else:
         rec = {"key": key, "error": res.get("error", "failed")}
-    with open(REWRITES, "a", encoding="utf-8") as f: f.write(json.dumps(rec) + "\n")
+    append_line(REWRITES, json.dumps(rec))
 
 def _save_discovery(key, advice, items):
     """Research results for the prompt with this key (maybe another job's: the research queue runs the newest request)."""
@@ -858,6 +1007,8 @@ def doctor(path):
     switch(ai_on(), "Claude analysis in the panel", "--panel-ai")
     switch(research_on(), f"web research per new task, {model_for('research')}", "--research")
     switch(auto_open_on(), "panel opens itself at session start", "--auto-open")
+    try: print("     " + gate_line(gate_stats()))
+    except (OSError, ValueError) as e: print(f"warn the quiet core's numbers could not be read: {e}")
     n, size = data_usage()
     print(f"ok   coachline data: {n} file{'s' if n != 1 else ''}, {size_text(size)} in {STATE} (wipe: {py_cmd('coach.py', '--forget', 'all')})")
     print("     open the panel by hand: " + py_cmd("watch.py"))

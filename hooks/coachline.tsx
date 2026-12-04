@@ -594,14 +594,18 @@ export const register: Register = on => {
     const saved = s.library ?? []
     const pats = await read($, showPatterns)
 
+    // Use and Copy of a sent prompt's analysis are counted (its key, nothing else) for /coach doctor's acted-on number
+    const acted = (event: 'use' | 'copy') => { if (!unsent) void run($, ['--acted', cur.key, event]).catch(ignore) }
     const copy = async () => {
       const r = await $.ui.copy({ text: cur.after, surface: e.surface })
       await update($, msg, () => (r.isCopied ? `copied the enhanced prompt (${cur.after.length} characters)` : NO_CLIPBOARD))
+      if (r.isCopied) acted('copy')
     }
     // the enhanced prompt into the prompt box, its [ASK] gaps in bold; never sent: you fill the gaps and press Enter (Q7)
     const use = async () => {
       const r = await fillBox($, cur.after, e.surface)
       await update($, msg, () => r.note)
+      if (r.done) acted('use')
     }
     const useSaved = async (id: string, text: string) => {
       const r = await fillBox($, text, e.surface)

@@ -144,6 +144,24 @@ def words(text):
     return {w for w in re.findall(r"[a-z][a-z0-9_]{2,}", coach.body(text).lower()) if w not in STOP}
 
 
+MARKS = (".git", "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "Cargo.toml", "Gemfile", "pom.xml",
+         "build.gradle", "composer.json", "Makefile")
+
+def scope(folder):
+    """The project a session's folder is, or None when it is none (the home folder, or a folder with no git and no manifest): there
+    the Library draws on every project's saved prompts, since 0.20. Before, a session at home saw only the prompts saved at home."""
+    if not folder: return None
+    try:
+        home = os.path.realpath(os.path.expanduser("~")); d = os.path.realpath(folder)
+        if d == home: return None
+        if any(os.path.exists(os.path.join(d, m)) for m in MARKS): return folder
+        while os.path.dirname(d) not in (d, home):                  # a repo's subfolder (docs/, a package) is that repo's
+            d = os.path.dirname(d)
+            if os.path.exists(os.path.join(d, ".git")): return folder
+        return None
+    except (OSError, ValueError): return None
+
+
 def match(draft, project):
     """The saved prompt most like this draft (Jaccard over content words, MATCH or more), this project's first; another project's
     only when it shares a framework with this one and is not in llm-off.txt. Most used wins a tie. None when nothing is close."""
@@ -153,9 +171,9 @@ def match(draft, project):
     if len(w) < MIN_CONTENT: return None
     same = coach.redact(draft.strip())
     private, found = {}, []                          # llm-off.txt as it is now: a project added there later is private from then on
-    for e in entries():
+    for e in _items(LIB):
         p = e.get("project", "")
-        if p != project and (e.get("off") or private.setdefault(p, coach.llm_off(p)) or not mine & set(e.get("stack", []))): continue
+        if p != project and (e.get("off") or private.setdefault(p, coach.llm_off(p)) or project and not mine & set(e.get("stack", []))): continue
         if e.get("text") == same: continue           # the saved prompt itself (just put in the box by Use): nothing new to say
         ew = words(e.get("text", ""))
         if len(ew) < MIN_CONTENT: continue
@@ -167,8 +185,12 @@ def match(draft, project):
 
 
 def entries(project=None):
-    """Saved prompts, most used first; this project's only when one is given."""
-    lib = [e for e in _items(LIB) if project is None or e.get("project") == project]
+    """Saved prompts, most used first; this project's only when one is given, else every project's that may be offered (not turned
+    off, not from a project in llm-off.txt)."""
+    if project is None:
+        private = {}
+        lib = [e for e in _items(LIB) if not e.get("off") and not private.setdefault(e.get("project", ""), coach.llm_off(e.get("project", "")))]
+    else: lib = [e for e in _items(LIB) if e.get("project") == project]
     return sorted(lib, key=lambda e: (e.get("uses", 0), e.get("ts", 0)), reverse=True)
 
 

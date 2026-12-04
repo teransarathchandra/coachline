@@ -44,8 +44,7 @@ def rewrite(text, session, project=None):
     if asked and cmd and cmd not in after:               # Claude dropped it, or the trim did: the better prompt still carries it
         after = adv["after"] = after + "\n\n" + stackinfo.check_line(cmd)
     rec = {"ts": started, "session": session or "", "text": coach.redact(text)[:2000], "keys": [sha(text), sha(after)], "advice": adv}
-    os.makedirs(os.path.dirname(coach.DRAFTS), exist_ok=True)
-    with open(coach.DRAFTS, "a", encoding="utf-8") as f: f.write(json.dumps(rec) + "\n")
+    coach.append_line(coach.DRAFTS, json.dumps(rec))
     return {"after": after, "advice": adv}
 
 

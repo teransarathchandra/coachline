@@ -125,7 +125,7 @@ def tick(session, width=80, io=None, now=None, project=None):
     except (OSError, ValueError, TypeError, KeyError, AttributeError): waste = None     # evidence is a bonus: never fail the pane over it
     return {"ai": st["ai"], "hold": hold_for(project), "check": check, "proof": proof, "wasted": waste, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
-            "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
+            "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(library.scope(project))[:LIBRARY_SHOWN]]}
 
 
 def hold_for(project=None):
@@ -154,7 +154,7 @@ def score(draft, project=None, session=None):
     if not words or command or not coach.hints_on():
         return {"meter": None, "hint": None, "words": 0, "hold": False, "match": None, "mode": mode, "check": None}
     return {"meter": watch.meter(draft), "hint": coach.hint_for(draft, beginner=coach.level() == "beginner"), "words": words,
-            "hold": mode == "vague", "match": library.match(draft, project) if project else None, "mode": mode,   # hold rides with the draft
+            "hold": mode == "vague", "match": library.match(draft, library.scope(project)), "mode": mode,   # hold rides with the draft
             "check": draft_check(draft, project, session) if words >= 3 else None}
 
 
@@ -175,8 +175,13 @@ def main(argv):
     ap.add_argument("--copy", action="store_true", help="with --handoff: copy the handoff's text")
     ap.add_argument("--proof", action="store_true", help="the done check of --session's last turn as JSON (or null); the turn.complete "
                     "event's {answer, aborted} on stdin, else read from the transcript")
+    ap.add_argument("--acted", nargs=2, metavar=("KEY", "use|copy"), help="the pane's Use or Copy of a prompt's analysis (counted in /coach doctor)")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
+    if a.acted:
+        key, event = a.acted
+        if event not in coach.ACTED: print("event must be use or copy", file=sys.stderr); return 2
+        coach.log_acted(key, event); return 0
     if a.library:
         what, i = a.library
         if what not in ("used", "forget"): print("usage: pane.py --library used|forget ID", file=sys.stderr); return 2
