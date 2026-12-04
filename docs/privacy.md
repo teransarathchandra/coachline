@@ -32,6 +32,8 @@ Everything coachline keeps is in `~/.claude/coach/`, including `suggestions.json
 
 Its files are readable by you only (`0600`, the folder `0700`) on macOS and Linux; files from older versions are tightened at session start.
 
+`turns-<session>.json` caches what each turn of a session did, for the done check: your prompt, Claude's last answer and the commands it ran, redacted the same way, and the paths it edited. It is rewritten when the transcript changes and deleted 7 days after its session ends; a cache from an older version, which held the text unredacted, is deleted at session start.
+
 `gate.jsonl` records which prompts were analysed or skipped and why, and when you used or copied an analysis: a key made of the time and a hash of the prompt, a one-word reason, never the text. It feeds `/coach doctor`'s numbers, keeps its newest 5,000 lines, and `/coach forget all` deletes it.
 
 `outcomes.jsonl` records a turn you interrupted or a prompt your next one corrected: when, which, how vague, and up to four words from the start of the prompt (a short prompt can be all of it), with known secret patterns such as keys, tokens and `PASSWORD=` values redacted. It stays on your machine, is kept 90 days, and `/coach forget outcomes` deletes it.

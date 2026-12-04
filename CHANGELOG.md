@@ -6,6 +6,7 @@ All notable changes to coachline. Versions follow [semantic versioning](https://
 
 - **Quieter analysis**: Claude analyses a prompt only when it lacks something (a complaint, a vague prompt, a risky change with no limits), no longer every prompt of 6 words or more. Commands, replies, bare pastes and clear prompts are skipped, and their card says why. On one heavy user's last 30 days that is 31% of typed prompts instead of 53%. `/coach doctor` shows how many analyses you used or copied, and how many skipped prompts were followed by a correction.
 - **Privacy**: redaction now covers private keys, passwords in URLs, `github_pat_`, Google and npm keys, any `Authorization:` header, quoted key values and the user name in home paths. coachline's files are readable by you only on macOS and Linux. A drafted skill's name and description can no longer add frontmatter keys.
+- **Turn cache redacted**: `turns-<session>.json`, which the done check reads, holds your prompts, Claude's answers and the commands it ran redacted, readable by you only. Caches written by 0.19, which held them unredacted, are deleted at session start.
 - **Library at home**: in a folder that is no project, the Library and the "similar prompt worked before" hint draw on every project's saved prompts (except those in `llm-off.txt`).
 
 ## 0.19.0 (2026-12-04)

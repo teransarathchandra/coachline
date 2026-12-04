@@ -97,6 +97,46 @@ class Facts(Base):
         with mock.patch.object(turns, "read", side_effect=AssertionError("read the transcript")):
             self.assertEqual(turns.cached("s1")["files"], ["/p/a.py"])     # stale, as it is
 
+    SECRET = "postgres://bob:hunter2@db/app"
+    TOKEN = "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz"
+
+    def test_the_cache_and_the_facts_hold_no_secrets(self):
+        self.write([user(f"connect to {self.SECRET}"), tool("Bash", command=f"GH={self.TOKEN} gh pr list"),
+                    tool("Edit", file_path="/Users/alice/p/a.py"), tool("Bash", command=f"psql {self.SECRET}"),
+                    say(f"Fixed: it uses {self.SECRET} now.")])
+        miss, hit = turns.facts("s1"), turns.facts("s1")
+        with open(os.path.join(coach.STATE, "turns-s1.json"), encoding="utf-8") as f: stored = f.read()
+        for text in (stored, json.dumps(miss), json.dumps(hit)):
+            self.assertNotIn("hunter2", text); self.assertNotIn("abcdefghijklmnopqrstuvwxyz", text)
+        self.assertEqual(miss, hit)
+        t = miss["turns"][0]
+        self.assertTrue(t["prompt"].startswith("connect to ")); self.assertTrue(t["answer"].startswith("Fixed: "))
+        self.assertEqual(miss["files"], ["/Users/alice/p/a.py"])       # paths find the project; they are not secrets
+
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX")
+    def test_the_cache_is_private(self):
+        self.write([user("go"), say("Done.")])
+        old = os.umask(0o022)
+        try: turns.facts("s1")
+        finally: os.umask(old)
+        self.assertEqual(os.stat(os.path.join(coach.STATE, "turns-s1.json")).st_mode & 0o777, 0o600)
+
+    def test_a_cache_written_before_redaction_is_read_again(self):
+        self.write([user(f"connect to {self.SECRET}"), say("Done.")])
+        key = [[self.path, os.path.getsize(self.path), os.stat(self.path).st_mtime_ns]]
+        with open(os.path.join(coach.STATE, "turns-s1.json"), "w", encoding="utf-8") as f:
+            json.dump({"turns": [{"prompt": f"connect to {self.SECRET}", "ts": "", "edits": [], "after_edit": [], "answer": "Done.",
+                                  "complete": True}], "files": [], "key": key}, f)
+        self.assertNotIn("hunter2", json.dumps(turns.facts("s1")))
+        self.assertNotIn("hunter2", json.dumps(turns.cached("s1")))
+
+    def test_sweep_removes_caches_written_before_redaction(self):
+        old, new = (os.path.join(coach.STATE, f"turns-{n}.json") for n in ("raw", "new"))
+        with open(old, "w") as f: json.dump({"turns": [{"prompt": self.SECRET}], "files": []}, f)
+        self.write([user("go"), say("Done.")]); turns.facts("s1"); os.replace(os.path.join(coach.STATE, "turns-s1.json"), new)
+        coach.sweep()
+        self.assertFalse(os.path.exists(old)); self.assertTrue(os.path.exists(new))
+
     def test_sweep_removes_stale_turn_caches(self):
         p = os.path.join(coach.STATE, "turns-old.json")
         with open(p, "w") as f: f.write("{}")
