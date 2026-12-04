@@ -1,6 +1,6 @@
 # coachline 0.20 "Quiet core": delivery report
 
-Branch `feature/coachline-next-generation`, worktree `../coachline-next-generation`, rebased onto `main` at `50ff498` (0.19 PR 2 merged as #63).
+Branch `feature/coachline-next-generation`, worktree `../coachline-next-generation`, rebased onto `main` at `e238862` (the 0.19.0 release).
 Local commits only; nothing pushed. Design: `docs/superpowers/specs/2026-12-03-quiet-core-design.md`. Plan: `docs/superpowers/plans/2026-12-03-quiet-core.md`.
 
 ## A. Product assessment
@@ -62,8 +62,8 @@ No database exists. New file: `~/.claude/coach/gate.jsonl`, trimmed to 5,000 lin
 
 ## E. Technical quality
 
-- `python3 -m unittest discover -s tests`: **478 OK, 1 skipped** (after the rebase onto `main`).
-- `claude plugin test .`: **94/94**.
+- `python3 -m unittest discover -s tests`: **494 OK, 1 skipped** (after the rebase onto 0.19.0).
+- `claude plugin test .`: **97/97**.
 - `claude plugin validate .`: passed, with the same warnings as before this work.
 - tsc 5.6.3: 34 errors, all in `hooks/coachline.test.ts`, none in this branch's lines. The same 34 existed before.
 - A fresh whole-branch review found 1 Critical and 6 Important issues. All were fixed, each with a test that failed first. 14 Minors were deferred (listed in the ledger).
@@ -79,11 +79,10 @@ Known limits:
 ## F. Git worktree
 
 - Location: `~/Development/coachline-next-generation`.
-- Branch: `feature/coachline-next-generation`, 10 commits on top of `main` (`50ff498`), already rebased.
+- Branch: `feature/coachline-next-generation`, rebased onto the 0.19.0 release (`e238862`).
   - Two conflicts, both resolved by keeping both sides: `pane.py` (`--proof` and `--acted`) and `docs/usage.md` (Prove it and the gate paragraph).
 - The original folder `~/Development/coachline` was never written to. Only this branch's ref moved. That folder is now on `feat/wasted-turn-evidence`, where another session is building PR 3.
-- The commit "wip: gate decision log…" says one test still fails. It was fixed in the next commit, "test: Use and Copy of an analysis are counted in the pane".
-- **A gap in `main`:** PR 2 merged with `turns-<session>.json` storing raw prompts, answers and commands, unredacted. This branch's session-start sweep makes the file `0600`, but its content stays raw, and new files keep the default mode until that sweep. Fix it in `turns.py`, likely in PR 3, which reads turn data: call `coach.redact` and `coach.private`. Per the decision for this round, this branch doesn't touch `turns.py`.
+- **A gap in `main`:** PR 2 merged with `turns-<session>.json` storing raw prompts, answers and commands, unredacted. This branch's session-start sweep makes the file `0600`, but its content stays raw, and new files keep the default mode until that sweep. PR 3 (in 0.19.0) did not change this. Fix it in `turns.py`: call `coach.redact` and `coach.private`. Per the decision for this round, this branch doesn't touch `turns.py`.
 
 ## G. Future roadmap
 
