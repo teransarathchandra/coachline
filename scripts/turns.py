@@ -162,7 +162,7 @@ def proof_text(cmd):
 
 
 def proof(session, folder=None, answer=None, aborted=False):
-    """{"key", "text", "check"} when the session's last turn edited files, ended claiming it is done, and ran no test, build or run
+    """{"key", "text", "check", "prompt"} when the session's last turn edited files, ended claiming it is done, and ran no test, build or run
     command after its last edit; else None. answer/aborted come from the turn.complete event, which can land before the transcript's
     final record: given, they decide the claim and the end, and the transcript only the edits and commands. Never raises."""
     try:
@@ -173,6 +173,6 @@ def proof(session, folder=None, answer=None, aborted=False):
         if not ended or not any(_counts(p) for p in t["edits"]) or not claims(said): return None
         cmd = stackinfo.check(project(f, folder))
         if any(ran(c, cmd) for c in t["after_edit"]): return None
-        return {"key": t["ts"] or str(len(f["turns"])), "text": proof_text(cmd), "check": cmd}
+        return {"key": t["ts"] or str(len(f["turns"])), "text": proof_text(cmd), "check": cmd, "prompt": t["prompt"]}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None

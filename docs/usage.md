@@ -15,7 +15,7 @@ Each prompt gets a card: each part in a rounded box of its own colour, in the Cl
 
 While you type, the line under the prompt box ends with how concrete your draft is (`▰▰▱▱▱`) and the one thing it lacks most, such as `name a file, function, error or number`. It appears after a short pause, only in the terminal, and is worked out on your machine: the draft is never sent.
 
-When you stop Claude mid-turn, or your next prompt starts with "no", "actually", "I meant" or "revert", coachline notes it on your machine. Once there are a few, the patterns open with a line such as *Vague prompts led to rework 4 of 9 times in 14 days; concrete ones 1 of 12*.
+When you stop Claude mid-turn, or your next prompt says the last answer missed ("no, …", "I meant", "that's not what I asked", "you didn't understand", "still not working", "that didn't work", "wrong file"), coachline notes it on your machine. Once there are a few, the patterns open with a line such as *Vague prompts led to rework 4 of 9 times in 14 days; concrete ones 1 of 12*.
 
 With `/coach hold on`, a prompt that the hint under the box calls vague stops at Enter: the reason shows, your text goes back in the box, and Enter again within 30 seconds sends it as is. It only holds when that hint is already there for exactly your text, so Enter is never slowed.
 
@@ -28,6 +28,8 @@ A prompt of 12 words or more is saved to your **Library** when its turn ends nor
 **Prove it.** coachline finds the command that proves work is done in the project this thread works in: the project holding most of the files it edited, else the session folder's. It takes the project's test command, else its typecheck, else its build (a `Makefile` target, `package.json` scripts with your package manager, pytest or unittest, mypy, `go test`, `cargo test`). It never runs it. While you type a prompt that doesn't say how to check its work, the line under the prompt box ends with `· check: npm test`. **Add the check** in the pane puts "Done when `npm test` passes: show me its output." after your draft; with no command found, it asks with an `[ASK: how to check]` gap. With hold rewrite on, the better prompt carries the check too.
 
 **The done check** speaks only when a turn edited files (not notes, docs or scratch files), ended by saying it is done or fixed, and ran no test, build or run command after its last edit. That prompt's card then says **Edited files and said done, but ran no check after**. **Ask for proof** puts "Prove it works: run `npm test` and show me the output." in the prompt box, and in the terminal it is also the dim suggestion in the empty box (Tab takes it), once per turn. The standalone panel shows the same line and `v` copies it. Nothing is held or sent. What each turn edited and ran is read from its transcript on your machine and cached in `~/.claude/coach/turns-<session>.json`.
+
+**Wasted turns.** coachline counts four kinds of wasted turn: a turn you interrupted, a follow-up saying the last answer missed, a turn the done check flagged (once per turn), and a new session whose first prompt (8 words or more) explains again a task from another session in the same folder in the 7 days before. A session started from a Continue card, or with a saved Library prompt, is not counted. The Claude Code pane ends with a dim line such as *this week: 3 wasted turns (−40%)*: the last 7 days, and the change from the 7 days before as a rate per prompt. The change shows once coachline has two weeks of these counts. `/coach stats` prints the last 8 weeks. Everything is counted on your machine and nothing is sent.
 
 Below the card: one line of patterns from your past chats (`i` opens it) and the list of prompts in this thread.
 
@@ -81,9 +83,10 @@ With the mouse on, the wheel scrolls and a click selects a prompt or presses a b
 | `/coach handoff` | Write a next-session prompt of this folder's newest session, save it for the next session here, and copy it |
 | `/coach level beginner\|pro\|auto` | Hint wording: beginners also get why (auto: beginner until 50 prompts in your history) |
 | `/coach forget library` | Delete your saved prompts (asks first) |
-| `/coach forget outcomes` | Delete the local record of interrupted and corrected prompts |
+| `/coach forget outcomes` | Delete the local record of interrupted, corrected and unproven turns |
 | `/coach hints on\|off` | The hint under the prompt box as you type (on by default; worked out locally, nothing is sent) |
 | `/coach motion on\|off` | The panel's animations (on by default; off by itself with `NO_COLOR`, over SSH or in a slow terminal) |
+| `/coach stats` | Wasted turns per week for the last 8 weeks: prompts, interrupted, corrected, unproven, re-explained and the rate |
 | `/coach doctor` | Check that your history, Python and the `claude` CLI work, and how much data coachline keeps |
 | `/coach forget all` | Delete everything coachline keeps, except your settings and `llm-off.txt` (asks first) |
 

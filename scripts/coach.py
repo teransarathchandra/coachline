@@ -388,24 +388,35 @@ SWEPT = ("current-session-*.json", "watch-*.alive", "watch-*.launching", "pane-*
 OUTCOMES = os.path.join(STATE, "outcomes.jsonl")   # turns you interrupted, prompts your next one corrected: one line each, kept OUTCOME_DAYS
 OUTCOME_DAYS = 90
 CORRECTION_WORDS = 6
-# a follow-up that says the last prompt was misread. Not REJECT: "still failing" is about the code, not the prompt
-# "no"/"nope" only on their own ("no, …", "No."): "no worries", "no need to…", "no-op" are not corrections; nor "actually also…"
-CORRECTION = re.compile(r"^((no|nope)(?=\s*[,.!;:]|\s*$)|that['\u2019]?s (wrong|not)\b|not what i\b|not quite\b|(wait,?\s+)?i meant\b|undo that\b)", re.I)
+# a follow-up that says the last answer missed: the prompt was misread, or the work did not do what was asked ("still failing")
+# "no"/"nope" only on their own ("no, …", "No."): "no worries", "no need to…", "no-op" are not corrections; nor "actually also…";
+# "still" only before what is still wrong ("still need to add tests" is more work, not a miss)
+_NT = r"(?:n['\u2019]?t|\s+not)"
+CORRECTION = re.compile(r"^((no|nope)(?=\s*[,.!;:]|\s*$)|that['\u2019]?s (wrong|not)\b|not what i\b|not quite\b|(wait,?\s+)?i meant\b|undo that\b"
+                        r"|you (did" + _NT + r" (understand|get it)|misunderstood|misread|missed)\b"
+                        r"|((it|that|this)(['\u2019]?s|\s+is)?\s+)?still\s+(not\s+(working|fixed)|failing|fails|broken|(does|is)" + _NT +
+                        r"\s+work(ing)?|the same(?=\s*[,.!;:]|\s*$|\s+(error|issue|problem|bug|result|output|thing)\b))\b"
+                        r"|(it|that|this) (did|does)" + _NT + r" work\b"
+                        r"|wrong (file|one|place|function|method|class|component|page|line|branch|folder|directory|repo|project|thing)(?=\s*[,.!;:]|\s*$))", re.I)
 
 def is_correction(text):
     return bool(CORRECTION.match(" ".join(re.sub(r"^\W+", "", body(text)).split()[:CORRECTION_WORDS])))
 
-def record_outcome(kind, prompt, now=None):
-    """One line in outcomes.jsonl: when, what happened, how vague the prompt was, its first words redacted. Never the prompt itself.
-    Commands (/clear, !ls, # note) and bare replies are not prompts. One write of one line: several tabs may append at once."""
+def record_outcome(kind, prompt, now=None, key=None):
+    """One line in outcomes.jsonl: when, what happened (aborted, corrected, unproven), how vague the prompt was, its first words
+    redacted. Never the prompt itself. Commands (/clear, !ls, # note) and bare replies are not prompts. key: the turn it is about; one
+    line per kind and key a day (the done check asked twice). One write of one line: several tabs may append at once."""
     t = prompt.strip()
-    if t[:1] in ("/", "!", "#") or not scorable(t): return False
+    # an unproven turn is the answer's, not the prompt's: "yes" or "/ship" after a plan is where unchecked edits happen most
+    if not t or kind != "unproven" and (t[:1] in ("/", "!", "#") or not scorable(t)): return False
     now = time.time() if now is None else now
-    head = " ".join(redact(body(t)).split()[:4])
+    head = " ".join(redact(body(t).strip() or t).split()[:4])         # a bare command ("/ship") has no body: itself
     if kind == "corrected" and any(o.get("kind") == "aborted" and o.get("head") == head and abs(o["ts"] - now) < 600 for o in outcomes(1, now)):
         return False                                          # stopped, then "no, I meant…": one rework, not two
+    if key is not None and any(o.get("kind") == kind and o.get("key") == key for o in outcomes(1, now)): return False
     v = vagueness(t)
-    line = json.dumps({"v": 1, "ts": now, "kind": kind, "vague": v >= 0.6, "cells": round(5 * (1 - v)), "head": head})
+    row = {"v": 2, "ts": now, "kind": kind, "vague": v >= 0.6, "cells": round(5 * (1 - v)), "head": head}
+    line = json.dumps(dict(row, key=key) if key is not None else row)
     append_line(OUTCOMES, line)
     return True
 
@@ -439,7 +450,7 @@ def evidence_line(rows, now=None):
     """Rework (interrupts, corrections) after vague prompts vs concrete ones, out of your prompts of each kind in the same 14 days.
     rows: history as load_full gives it. None until there are EVIDENCE_MIN events: a rate of two is an anecdote."""
     now = time.time() if now is None else now
-    ev = outcomes(EVIDENCE_DAYS, now)
+    ev = [e for e in outcomes(EVIDENCE_DAYS, now) if e.get("kind") in ("aborted", "corrected")]     # rework, not an unchecked "done"
     if len(ev) < EVIDENCE_MIN: return None
     cut = now - EVIDENCE_DAYS * 86400
     sent = [vague(r[2]) for r in rows if r[0] >= cut and r[2].strip()[:1] not in ("/", "!", "#") and scorable(r[2])]
@@ -859,6 +870,7 @@ if __name__ == "__main__":
     ap.add_argument("--doctor", action="store_true"); ap.add_argument("--show", action="store_true", help="list rejection-rule hits")
     ap.add_argument("--bg-rewrite", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--key", help=argparse.SUPPRESS); ap.add_argument("--copy", action="store_true", help="with --coach: copy the enhanced prompt to the clipboard")
+    ap.add_argument("--stats", action="store_true", help="wasted turns per week, the last 8 weeks")
     ap.add_argument("--forget", metavar="all|outcomes|library", help="delete what coachline keeps (all: except your settings and llm-off.txt)")
     a = ap.parse_args()
     if a.forget is not None:
@@ -867,6 +879,9 @@ if __name__ == "__main__":
         print(f"removed {len(gone)} files ({size_text(before - data_usage()[1])})" + ("; kept your settings and llm-off.txt" if a.forget == "all" else ""))
     elif a.bg_rewrite:
         if a.key: bg_rewrite(a.history, a.key)
+    elif a.stats:
+        import wasted
+        print("\n".join(wasted.table(load_full(a.history))))
     elif a.doctor: doctor(a.history)
     elif a.coach: coach(a.history, llm=not a.no_llm, copy=a.copy)
     else:

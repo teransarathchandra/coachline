@@ -102,7 +102,8 @@ def tick(session, width=80, io=None, now=None, project=None):
         entries.append({"key": e["key"], "stamp": watch.stamp(e["ts"]), "glyph": glyph, "state": state, "words": words,
                         "text": e["text"], "after": e["after"], "lines": [list(l) for l in watch.card_lines(st, ui, i, e, iw, acts=True)]})
     unsent = None
-    sent = [r for r in coach.load_full(coach.HIST) if r[3] == st["session"]] if st["session"] else []
+    hist = coach.load_full(coach.HIST)
+    sent = [r for r in hist if r[3] == st["session"]] if st["session"] else []
     d = drafts.pending(st["session"], max(r[0] for r in sent) if sent else None, [r[2] for r in sent]) if st["session"] else None
     if d:
         e = dict(watch.entry_for(float(d.get("ts", 0)), "", d.get("text", ""), None, {"advice": d["advice"]}, {}, "unsent"), unsent=True)
@@ -114,12 +115,15 @@ def tick(session, width=80, io=None, now=None, project=None):
     if project and st["session"] and not st["entries"] and not sent:   # a new session: a resumed one has prompts
         import handoff
         handoffs = {"continue": [{"id": r["id"], "date": handoff.day(r["ts"]), "goal": r["goal"], "text": r["text"]} for r in handoff.recent(project)],
-                    "suggest": handoff.suggestion(project), "offer": handoff.offer(st["session"], project, coach.load_full(coach.HIST))}
+                    "suggest": handoff.suggestion(project), "offer": handoff.offer(st["session"], project, hist)}
     import turns
     cmd = stackinfo.check(turns.project(turns.facts(session), project))
     check = {"command": cmd, "line": stackinfo.check_line(cmd)}
     proof = st["entries"][-1].get("proof") if st["entries"] else None
-    return {"ai": st["ai"], "hold": hold_for(project), "check": check, "proof": proof, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
+    import wasted
+    try: waste = wasted.line(hist, now)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError): waste = None     # evidence is a bonus: never fail the pane over it
+    return {"ai": st["ai"], "hold": hold_for(project), "check": check, "proof": proof, "wasted": waste, "research": coach.research_on(), "researching": discover.researching(session), "auto_open": coach.auto_open_on(), "hints": coach.hints_on(), "session": st["session"], "entries": entries, "unsent": unsent, "handoffs": handoffs,
             "patterns": watch.pattern_texts(st), "skill": skill, "notice": st["notice"],
             "library": [{k: e[k] for k in ("id", "text", "uses")} for e in library.entries(project)[:LIBRARY_SHOWN]] if project else []}
 
@@ -199,7 +203,11 @@ def main(argv):
         except ValueError: ev = None
         if not isinstance(ev, dict) or not a.session: sys.stdout.write("null"); return 0
         answer = ev.get("answer") if isinstance(ev.get("answer"), str) else None
-        sys.stdout.write(json.dumps(turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted"))))); return 0
+        pr = turns.proof(a.session, a.project or os.getcwd(), answer, bool(ev.get("aborted")))
+        if pr:
+            try: coach.record_outcome("unproven", pr["prompt"], key=pr["key"])     # a wasted turn: once per turn, however often asked
+            except (ValueError, OSError): pass
+        sys.stdout.write(json.dumps(pr)); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()
