@@ -3,7 +3,8 @@ ran after its last edit, Claude's last answer, and whether the turn has ended.
 
 The transcript (~/.claude/projects/*/<session>.jsonl) is not a public format: anything unexpected is skipped, so a change makes these
 features go quiet rather than break. Facts are cached per session in turns-<session>.json (coach.SWEPT), keyed by the transcript's
-size and modification time, so it is read once per change; turns.cached() never reads the transcript at all.
+size and modification time, so it is read once per change; turns.cached() never reads the transcript at all. The cache and facts()
+hold prompts, answers and commands redacted (coach.redact), and the file is yours only; edited paths stay whole to find the project.
 """
 import glob, json, os, re
 
@@ -87,21 +88,21 @@ def edited(ts):
     return files
 
 
+def redacted(t):
+    """A turn with its prompt, answer and commands redacted; its edited paths as they are."""
+    return dict(t, prompt=coach.redact(t["prompt"]), answer=coach.redact(t["answer"]), after_edit=[coach.redact(c) for c in t["after_edit"]])
+
+
 def facts(session):
-    """{"turns", "files"} of a session, from the cache while the transcript is unchanged. files: every edited path, in order."""
+    """{"turns", "files"} of a session, redacted, from the cache while the transcript is unchanged. files: every edited path, in order."""
     try: key = [[p, os.path.getsize(p), os.stat(p).st_mtime_ns] for p in _paths(session)]
     except OSError: key = None
     c = cached(session, with_key=True)
     if c and key is not None and c.get("key") == key: return {"turns": c["turns"], "files": c["files"]}
-    ts = read(session)
+    ts = [redacted(t) for t in read(session)]
     out = {"turns": ts, "files": edited(ts)}
-    try:
-        os.makedirs(coach.STATE, exist_ok=True)
-        tmp = _cache(session) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f: json.dump(dict(out, key=key), f)
-        os.replace(tmp, _cache(session))
-    except OSError:
-        pass
+    try: coach.write_json(_cache(session), dict(out, key=key, redacted=True), stamp=False)
+    except OSError: pass
     return out
 
 
@@ -112,6 +113,7 @@ def cached(session, with_key=False):
     except (OSError, ValueError):
         return None
     if not isinstance(c, dict) or not isinstance(c.get("turns"), list) or not isinstance(c.get("files"), list): return None
+    if c.get("redacted") is not True: return None                # written before 0.20: raw text, read the transcript again
     return c if with_key else {"turns": c["turns"], "files": c["files"]}
 
 

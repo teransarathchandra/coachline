@@ -639,10 +639,13 @@ def sweep(now=None):
     cut = (time.time() if now is None else now) - STALE_DAYS * 86400; gone = []
     def tab_in_use(p):                               # current-session-<tab>.json lives as long as its tab's panel does
         return panel_alive(max_age=STALE_DAYS * 86400, tab=os.path.basename(p)[len("current-session-"):-len(".json")])
+    def raw(p):                                      # a turns cache from before 0.20 holds prompts and answers unredacted
+        with open(p, encoding="utf-8", errors="replace") as f: return '"redacted": true' not in f.read()
     for pat in SWEPT:
         for p in glob.glob(os.path.join(STATE, pat)):
             try:
-                if os.path.getmtime(p) < cut and not (pat.startswith("current-session") and tab_in_use(p)): os.remove(p); gone.append(os.path.basename(p))
+                if (os.path.getmtime(p) < cut and not (pat.startswith("current-session") and tab_in_use(p))
+                        or pat.startswith("turns-") and raw(p)): os.remove(p); gone.append(os.path.basename(p))
             except OSError: pass
     _rewrite(REWRITES, lambda lines: lines[-REWRITES_KEEP:])
     _rewrite(gate_path(), lambda lines: lines[-GATE_KEEP:])
