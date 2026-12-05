@@ -942,6 +942,31 @@ class Receipts(Base):
         watch.handle(ui, st, "v", io=IO())
         self.assertEqual(copied, [self.RULE["text"]])          # no done check here: v copies the finding's follow-up
 
+    def test_the_card_shows_your_asks_and_what_the_session_shows(self):
+        history(self.cfg, [("s1", "/w", SOLID)])
+        st = watch.build(self.path, session="s1"); e = st["entries"][0]
+        asks = [{"kind": "push", "want": True, "target": None, "quote": "q", "label": "push", "status": "done", "by": "git push"},
+                {"kind": "pr", "want": True, "target": None, "quote": "q", "label": "open a pull request", "status": "open", "by": None},
+                {"kind": "merge", "want": False, "target": None, "quote": "q", "label": "don't merge the pull request", "status": "kept", "by": None}]
+        found = {"kind": "asks", "title": "Said done, but not all you asked is seen", "quote": "open a pull request", "asks": ["open a pull request"],
+                 "text": "You said it's done, but this session doesn't show you open a pull request. Do it now, or tell me why not."}
+        e["receipt"] = {"files": 0, "checks": 0, "failed": 0, "passed": 0, "last": None, "committed": False, "pushed": True,
+                        "findings": [found], "asks": asks}
+        pane = watch.card_lines(st, watch.new_ui(), 0, e, 80, acts=True)
+        self.assertIn(("info", "head", "Your asks", "1 of 2 seen \u00b7 1 kept", None), pane)
+        self.assertIn(("info", "bluedim", "\u2713 push: `git push`", "", None), pane)
+        self.assertIn(("info", "task", "\u00b7 open a pull request: not seen", "", None), pane)
+        self.assertIn(("bad", "task", found["text"], "", "ask"), pane)                 # its Ask about it fills the box
+
+    def test_a_real_transcript_gets_its_asks(self):
+        prompt = VAGUE + ". Push it and open a PR."
+        history(self.cfg, [("s1", "/w", prompt)])
+        self.transcript([self.user(prompt), self.call("a", "Edit", file_path="/w/src/a.py"), self.call("b", "Bash", command="git push"),
+                         self.result("b", False), self.say("Done.")])
+        rc = watch.build(self.path, session="s1")["entries"][0]["receipt"]
+        self.assertEqual([(a["kind"], a["status"]) for a in rc["asks"]], [("push", "done"), ("pr", "open")])
+        self.assertEqual([f["kind"] for f in rc["findings"]], ["asks"])
+
     def test_a_quiet_turn_adds_nothing(self):
         history(self.cfg, [("s1", "/w", SOLID)])
         st = watch.build(self.path, session="s1"); e = st["entries"][0]

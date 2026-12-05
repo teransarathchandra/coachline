@@ -6,6 +6,7 @@
   python pane.py --rewrite [--session ID] [--project DIR]   hold rewrite: the draft on stdin -> Claude's better version (JSON)
   python pane.py --handoff [--session ID] [--project DIR] [--copy]   a next-session prompt of this thread (JSON); --copy copies it
   python pane.py --receipt [--session ID] [--project DIR]   the session's receipt in plain text (/coach receipt)
+  python pane.py --brief [--session ID] [--project DIR]     what you asked and what the session shows, as markdown (/coach brief)
   python pane.py --proof --session ID [--project DIR]   the done check of the last turn (JSON or null); the turn.complete event's
                                                    {answer, aborted} on stdin
   python pane.py --install SLUG                    install a skill Claude drafted (the pane's Install button)
@@ -178,6 +179,8 @@ def main(argv):
                     "event's {answer, aborted} on stdin, else read from the transcript")
     ap.add_argument("--receipt", action="store_true", help="the receipt of --session (default: this folder's newest session): what each "
                     "turn edited, checked, committed and pushed, and what went against your rules (read locally, nothing is sent)")
+    ap.add_argument("--brief", action="store_true", help="the asks of --session (default: this folder's newest session) that a "
+                    "session can show, and what it shows, as markdown (read locally, nothing is sent)")
     ap.add_argument("--acted", nargs=2, metavar=("KEY", "use|copy"), help="the pane's Use or Copy of a prompt's analysis (counted in /coach doctor)")
     ap.add_argument("--library", nargs=2, metavar=("used|forget", "ID"), help="a saved prompt was used from the Library, or is to be forgotten")
     a = ap.parse_args(argv)
@@ -219,11 +222,12 @@ def main(argv):
             try: coach.record_outcome("unproven", pr["prompt"], key=pr["key"])     # once per turn, however often asked
             except (ValueError, OSError): pass
         sys.stdout.write(json.dumps(pr)); return 0
-    if a.receipt:
-        import receipt, turns
+    if a.receipt or a.brief:
+        import brief, receipt, turns
         folder = a.project or os.getcwd()
         session = a.session or next((r[3] for r in reversed(coach.load_full(coach.HIST)) if r[1] == folder and r[3]), "")
-        sys.stdout.write(receipt.session_text(turns.facts(session)["turns"] if session else []) + "\n"); return 0
+        ts = turns.facts(session)["turns"] if session else []
+        sys.stdout.write((brief.session_markdown(ts) if a.brief else receipt.session_text(ts)) + "\n"); return 0
     if a.handoff:
         import handoff
         folder = a.project or os.getcwd()

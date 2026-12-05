@@ -27,14 +27,20 @@ The thread (your prompts and Claude's answers, oldest first):
 
 
 def thread(session):
-    """{"prompts", "answers", "files"} of a session: from its transcript (answers[i] is Claude's last text of prompt i's turn), else
-    the session's prompts in history.jsonl with no answers or files."""
+    """{"prompts", "answers", "files", "open"} of a session: from its transcript (answers[i] is Claude's last text of prompt i's turn),
+    else the session's prompts in history.jsonl with no answers or files. open: what you asked that the session doesn't show done
+    (brief.open_asks: a push, a pull request, a file to update...)."""
     ts = turns.read(session)
     prompts, answers, files = [t["prompt"] for t in ts], [t["answer"] for t in ts], turns.edited(ts)
+    try:
+        import brief
+        still = brief.open_asks(ts)
+    except (ImportError, OSError, ValueError):
+        still = []
     if not prompts:
         prompts = [r[2] for r in coach.load_full(coach.HIST) if r[3] == session and r[2].strip()[:1] not in ("/", "!", "#")]
         answers = [""] * len(prompts)
-    return {"prompts": prompts, "answers": answers, "files": files}
+    return {"prompts": prompts, "answers": answers, "files": files, "open": still}
 
 
 def _ask_text(t):
@@ -77,6 +83,8 @@ def make(session, folder, now=None):
     if local: text = _skeleton(t)
     else:
         text = coach.clean(coach.ask_claude(_ask_text(t), model=coach.model_for("research"), timeout=120), keep_newlines=True).strip()
+    if t.get("open"):         # facts, not Claude's reading: what you asked for that the session never showed done
+        text = text.rstrip() + "\nNot seen done in that session (from your own asks): " + "; ".join(t["open"]) + "."
     text = coach.redact(text)
     m = GOAL.search(text)
     if not m: raise RuntimeError("Claude's handoff had no Goal line: try again")

@@ -8,10 +8,13 @@ hold prompts, answers and commands redacted (coach.redact), and the file is your
 """
 import glob, json, os, re
 
-import coach, stackinfo
+import coach, stackinfo, verdict
 
-SHAPE = 2      # the cache's turn fields: 2 adds runs, after_err, shell_edits, shell_edit_at, failed_edits, compact and compact_at
+SHAPE = 3      # the cache's turn fields: 2 adds runs, after_err, shell_edits, shell_edit_at, failed_edits, compact and compact_at;
+               # 3 adds verdicts, branches and tools (the brief's evidence)
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# the other tool calls a turn keeps (brief.TOOLS reads them): a worktree, a pull request's creation or merge; not Read, Grep and the rest
+KEPT_TOOLS = re.compile(r"worktree|pull_?request|create_?pr\b|merge_?pr\b", re.I)
 SHELLS = ("shell", "bash", "sh", "zsh", "powershell", "pwsh")
 
 
@@ -48,15 +51,17 @@ def _text(content):
 
 
 def _results(r):
-    """A user record's tool results: [(tool_use_id, is_error or None)], None too for a call you declined or interrupted (it never ran,
-    so it did not fail), and the files a shell command changed (bashEditDiff)."""
+    """A user record's tool results: [(tool_use_id, is_error or None, its test runners' verdict or None)], None too for a call you
+    declined or interrupted (it never ran, so it did not fail), and the files a shell command changed (bashEditDiff). The output
+    itself is read here and never kept: only verdict.of's "passed" or "failed" is."""
     out, changed = [], []
     msg = r.get("message")
     for b in (msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []):
         if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
             e = b.get("is_error")
-            if e is True and DECLINED.search(_text(b.get("content"))[:500]): e = None
-            out.append((b["tool_use_id"], e if isinstance(e, bool) else None))
+            text = _text(b.get("content"))
+            if e is True and DECLINED.search(text[:500]): e = None
+            out.append((b["tool_use_id"], e if isinstance(e, bool) else None, verdict.of(text)))
     tur = r.get("toolUseResult")
     diff = tur.get("bashEditDiff") if isinstance(tur, dict) else None
     if isinstance(diff, dict) and isinstance(diff.get("changedFiles"), list):
@@ -66,7 +71,7 @@ def _results(r):
 
 def read(session):
     """One dict per prompt you typed, oldest first: {"prompt", "ts", "edits", "after_edit", "after_err", "runs", "shell_edits",
-    "shell_edit_at", "failed_edits", "answer", "complete", "compact", "compact_at"}.
+    "shell_edit_at", "failed_edits", "answer", "complete", "compact", "compact_at", "verdicts", "branches", "tools"}.
     - edits: files the edit tools were asked to change; failed_edits: those of them whose every edit failed.
     - after_edit: the commands run after the turn's last edit tool call (every command when it edited nothing), after_err their
       failures. The done check reads these.
@@ -76,6 +81,10 @@ def read(session):
     - complete: its last assistant record ended the turn (stop_reason end_turn) or a turn_duration record followed.
     - compact: a compaction came before this prompt and after the one before it; compact_at: the index in runs where a compaction
       came during the turn, else None.
+    - verdicts: one per run, what its output's test runner summaries said ("passed", "failed", verdict.of), else None.
+    - branches: one per run, the git branch Claude Code recorded when Claude asked for it (gitBranch), else None.
+    - tools: the turn's other tool calls that make a worktree or a pull request, in order, as [name, failed] (EnterWorktree, an MCP
+      server's create_pull_request); Read, Grep and the rest are not kept.
     Never raises."""
     out, calls, compacted = [], {}, False
     for p in _paths(session):
@@ -95,7 +104,8 @@ def read(session):
                         if text:
                             out.append({"prompt": text, "ts": str(r.get("timestamp") or ""), "edits": [], "after_edit": [], "after_err": [],
                                         "runs": [], "shell_edits": [], "shell_edit_at": None, "failed_edits": [], "answer": "",
-                                        "complete": False, "compact": compacted, "compact_at": None, "_edit_ok": {}})
+                                        "complete": False, "compact": compacted, "compact_at": None, "verdicts": [], "branches": [],
+                                        "tools": [], "_edit_ok": {}})
                             compacted = False
                         continue
                     if not out: continue
@@ -103,10 +113,14 @@ def read(session):
                     if r.get("type") == "system" and r.get("subtype") == "turn_duration": t["complete"] = True; continue
                     if r.get("type") == "user":
                         res, changed = _results(r)
-                        for cid, err in res:
+                        for cid, err, said in res:
                             for kind, owner, x in calls.get(cid, ()):
-                                if kind == "run": x[1] = err
-                                elif err is not None: owner["_edit_ok"][x] = owner["_edit_ok"].get(x, False) or not err
+                                if kind == "run":
+                                    x[1] = err
+                                    i = next((i for i, ref in enumerate(owner["runs"]) if ref is x), None)
+                                    if i is not None and i < len(owner["verdicts"]): owner["verdicts"][i] = said
+                                elif kind == "tool": x[1] = err
+                                elif kind == "edit" and err is not None: owner["_edit_ok"][x] = owner["_edit_ok"].get(x, False) or not err
                                 if kind == "run" and changed:
                                     for fp in changed:
                                         if fp not in owner["shell_edits"]: owner["shell_edits"].append(fp)
@@ -123,10 +137,17 @@ def read(session):
                             if fp not in t["edits"]: t["edits"].append(fp)
                             t["after_edit"] = []; t["after_err"] = []
                             if cid: calls.setdefault(cid, []).append(("edit", t, fp))
-                        for c in commands(b):
+                        cs = commands(b)
+                        for c in cs:
                             ref = [c, None]
                             t["runs"].append(ref); t["after_edit"].append(c); t["after_err"].append(ref)
+                            t["verdicts"].append(None)
+                            t["branches"].append(r["gitBranch"] if isinstance(r.get("gitBranch"), str) and r["gitBranch"] else None)
                             if cid: calls.setdefault(cid, []).append(("run", t, ref))
+                        if not fp and not cs and isinstance(b.get("name"), str) and KEPT_TOOLS.search(b["name"]):
+                            ref = [b["name"], None]
+                            t["tools"].append(ref)
+                            if cid: calls.setdefault(cid, []).append(("tool", t, ref))
                     t["complete"] = r["message"].get("stop_reason") == "end_turn"
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
@@ -153,7 +174,8 @@ def edited(ts):
 def redacted(t):
     """A turn with its prompt, answer and commands redacted; its edited paths as they are."""
     return dict(t, prompt=coach.redact(t["prompt"]), answer=coach.redact(t["answer"]), after_edit=[coach.redact(c) for c in t["after_edit"]],
-                runs=[[coach.redact(c), e] for c, e in t.get("runs") or []])
+                runs=[[coach.redact(c), e] for c, e in t.get("runs") or []],
+                branches=[coach.redact(b) if isinstance(b, str) else None for b in t.get("branches") or []])
 
 
 def facts(session):
@@ -177,7 +199,7 @@ def cached(session, with_key=False):
         return None
     if not isinstance(c, dict) or not isinstance(c.get("turns"), list) or not isinstance(c.get("files"), list): return None
     if c.get("redacted") is not True: return None                # written before 0.20: raw text, read the transcript again
-    if c.get("shape") != SHAPE: return None                      # written before the receipt's facts (0.21): read it again
+    if c.get("shape") != SHAPE: return None                      # written before the brief's facts (0.22): read it again
     return c if with_key else {"turns": c["turns"], "files": c["files"]}
 
 

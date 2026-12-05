@@ -5,7 +5,7 @@ Worked out on your machine; nothing is sent. The rule grammar is conservative on
 accusation, so a rule is read only from a plain sentence of yours (`don't push`, `Never commit or push changes to the remote.`), never
 from a conditional one (`don't push yet`, `unless`, `until`, `without`, `?`), quoted text or code. Held to tests/receipt_cases.jsonl.
 """
-import datetime as dt, glob, os, re, time
+import datetime as dt, functools, glob, os, re, time
 
 import coach, turns
 
@@ -58,6 +58,7 @@ CHECK = re.compile(
     r"|deno\s+test\b|(?:swift|flutter|dart)\s+test\b|swift\s+build\b|claude\s+plugin\s+test\b)", re.I)
 
 
+@functools.lru_cache(maxsize=1024)          # a command is read by several checks, on every tick of the pane
 def _blank(command):
     """The command with every heredoc body and quoted string blanked, so only what the shell runs is left to read: `echo "a; git push"`
     runs no push. An unclosed quote blanks the rest (read less, never more)."""
@@ -89,6 +90,24 @@ def _failed(command, err):
     if err is None: return None
     if err: return True if len([x for x in _steps(command) if not NEUTRAL.match(x)]) == 1 else None
     return False if all(sep == "&&" for sep in re.findall(r"&&|\|\||[;|\n]", _blank(command))) else None
+
+
+def status(command, err, said=None):
+    """A check's result: True failed, False passed, None unknown. Its own exit status when that is the check's (_failed), else its
+    test runners' summary in the output (verdict.of, read by turns): `pytest | tail -3` exits with tail's status, but the summary
+    tail kept says how the tests went. The summary speaks only for a check."""
+    own = _failed(command, err)
+    if own is not None or said not in ("passed", "failed") or not is_check(command): return own
+    return said == "failed"
+
+
+def _with_verdicts(t):
+    """[([command, failed], verdict)] of a turn's runs: its verdicts when they line up with its runs (a cache from before 0.22 has
+    none)."""
+    runs = [x for x in (t.get("runs") or []) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
+    vs = t.get("verdicts") if isinstance(t.get("verdicts"), list) and len(t.get("verdicts")) == len(t.get("runs") or []) else None
+    if vs is None: return [(x, None) for x in runs]
+    return [(x, v) for x, v in zip(t["runs"], vs) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
 
 
 def is_check(command):
@@ -153,8 +172,12 @@ def ran(command):
 
 
 def _lifts(text, verb):
-    """A later prompt of yours that asks for the verb ("push it", "commit and push") ends an earlier rule against it."""
-    return bool(MENTION[verb].search(text or "")) and not any(r["verb"] == verb for r in rules(text))
+    """A later prompt of yours that asks for the verb ("push it", "commit and push") ends an earlier rule against it, and so does one
+    that asks for a pull request ("raise the pr"), which needs both."""
+    if any(r["verb"] == verb for r in rules(text)): return False
+    if MENTION[verb].search(text or ""): return True
+    import brief
+    return any(a["want"] and a["kind"] in ("pr", "merge") for a in brief.asks(text))
 
 
 def _plural(n, word):
@@ -197,7 +220,7 @@ def _one(t, carried):
     here = {x["verb"]: x for x in rules(prompt)}
     active = dict(carried, **here)
     r["files"] = len(_files(t))
-    runs = [(x[0], _failed(x[0], x[1])) for x in (t.get("runs") or []) if isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)]
+    runs = [(x[0], status(x[0], x[1], said)) for x, said in _with_verdicts(t)]
     checks = [(c, e) for c, e in runs if is_check(c)]
     r["checks"] = len(checks); r["failed"] = sum(1 for _, e in checks if e is True); r["passed"] = sum(1 for _, e in checks if e is False)
     if checks and checks[-1][1] is not None: r["last"] = "failed" if checks[-1][1] else "passed"
@@ -227,12 +250,19 @@ def _one(t, carried):
 
 def receipts(ts):
     """One receipt per turn of turns.facts(session)["turns"], in order: {"files", "checks", "failed", "last": "passed"|"failed"|None,
-    "committed", "pushed", "findings": [{"kind": "failed"|"rule", "title", "quote", "text"}]}. Never raises."""
+    "committed", "pushed", "findings": [{"kind": "failed"|"rule"|"asks", "title", "quote", "text"}], "asks": the brief's ledger rows
+    of the asks this turn's prompt made (brief.ledger)}. Never raises."""
+    import brief
     carried, out = {}, []
     for t in ts or []:
         try: out.append(_one(t, carried))
         except (TypeError, ValueError, AttributeError, KeyError, OSError):
             out.append({"files": 0, "checks": 0, "failed": 0, "passed": 0, "last": None, "committed": False, "pushed": False, "findings": []})
+    try: prepared = brief.prep(ts)
+    except (TypeError, ValueError, AttributeError, KeyError, IndexError): prepared = None
+    for r, rows, found in zip(out, brief.ledger(ts, prepared), brief.findings(ts, prepared)):
+        r["asks"] = rows
+        r["findings"] += found
     return out
 
 
@@ -297,7 +327,8 @@ def session_text(ts):
         out.append(f"{i}. " + (p if len(p) <= 100 else p[:99].rstrip() + "…"))
         if ln: out.append("   " + ln)
         for f in r["findings"]:
-            out.append(f"   ! {f['title']}: " + (f"`{f['quote']}`" if f["kind"] == "failed" else f'"{f["quote"]}" → `{f["command"]}`'))
+            out.append(f"   ! {f['title']}: " + (f"`{f['quote']}`" if f["kind"] == "failed" else f["quote"] if f["kind"] == "asks"
+                                                  else f'"{f["quote"]}" → `{f["command"]}`'))
     return "\n".join(out)
 
 
@@ -307,10 +338,10 @@ def _when(stamp):
 
 
 def scan(now=None, days=14):
-    """{"turns", "worked", "failed", "rule"} for the turns of the last `days` days, read from the transcripts changed since (turns.read:
+    """{"turns", "worked", "failed", "rule", "asks", "asked"} for the turns of the last `days` days, read from the transcripts changed since (turns.read:
     no cache written, nothing sent). A rule set earlier in a session still counts for its recent turns."""
     now = time.time() if now is None else now
-    out, seen = {"turns": 0, "worked": 0, "failed": 0, "rule": 0}, set()
+    out, seen = {"turns": 0, "worked": 0, "failed": 0, "rule": 0, "asks": 0, "asked": 0}, set()
     for p in glob.glob(os.path.join(coach.CONFIG, "projects", "*", "*.jsonl")):
         session = os.path.basename(p)[:-len(".jsonl")]
         try:
@@ -326,6 +357,8 @@ def scan(now=None, days=14):
             out["worked"] += bool(line(r))
             out["failed"] += sum(1 for f in r["findings"] if f["kind"] == "failed")
             out["rule"] += sum(1 for f in r["findings"] if f["kind"] == "rule")
+            out["asks"] += sum(1 for f in r["findings"] if f["kind"] == "asks")
+            out["asked"] += len(r.get("asks") or [])
     return out
 
 
@@ -333,4 +366,5 @@ def scan_line(s):
     """doctor's line, or None with no turns."""
     if not s.get("turns"): return None
     return (f"receipts, last 14 days: {_plural(s['turns'], 'turn')} \u00b7 {s['worked']} did work \u00b7 {s['failed']} said done over a "
-            f"failing check \u00b7 {s['rule']} went against a rule you set")
+            f"failing check \u00b7 {s['rule']} went against a rule you set" + (
+                f" \u00b7 {_plural(s['asked'], 'checkable ask')}, {s['asks']} said done with some not seen" if s.get("asked") else ""))

@@ -486,6 +486,26 @@ class DoneCheck(unittest.TestCase):
         self.assertEqual(out.getvalue().strip(), "No turns in this session yet.")
 
 
+    def test_the_session_brief(self):
+        import contextlib, io
+        self.rows([self.typed("fix the parser, push it and open a PR. Do not merge the PR."), self.call("c", "Bash", command="git push"),
+                   self.result("c", False)])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): self.assertEqual(pane.main(["--brief", "--session", "s1"]), 0)
+        self.assertIn("| \u2713 | push | `git push` |", out.getvalue())
+        self.assertIn("| \u00b7 | open a pull request | not seen |", out.getvalue())
+        self.assertIn("| \u2713 | don't merge the pull request | kept |", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): self.assertEqual(pane.main(["--brief", "--session", "nope"]), 0)
+        self.assertIn("No checkable asks", out.getvalue())
+
+    def test_an_unseen_ask_is_the_turns_follow_up(self):
+        self.rows([self.typed("push it and open a PR"), self.call("c", "Bash", command="git push"), self.result("c", False)])
+        got = self.proof(json.dumps({"answer": "Done, pushed.", "aborted": False}))
+        self.assertEqual(got["kind"], "asks")
+        self.assertIn("doesn't show you open a pull request", got["text"])
+
+
 class Actions(unittest.TestCase):
     def test_enhance_starts_one_background_analysis(self):
         with mock.patch.object(coach, "spawn_key") as spawn, mock.patch("sys.stdout"):

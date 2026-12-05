@@ -51,6 +51,28 @@ class Read(Base):
         self.assertFalse(t[1]["complete"])                          # its last record asked for a tool: still running
         self.assertEqual(t[1]["after_edit"], ["make"])              # no edits: every command
 
+    def test_verdicts_branches_and_other_tools(self):
+        def call(cid, name, branch=None, **inp):
+            r = {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+            if branch: r["gitBranch"] = branch
+            return r
+
+        def result(cid, text, err=None):
+            b = {"type": "tool_result", "tool_use_id": cid, "content": [{"type": "text", "text": text}]}
+            if err is not None: b["is_error"] = err
+            return {"type": "user", "message": {"role": "user", "content": [b]}}
+        self.write([user("go"), call("a", "Bash", "main", command="python3 -m unittest 2>&1 | tail -3"),
+                    result("a", "Ran 3 tests in 0.1s\n\nFAILED (failures=1)\n", False),
+                    call("b", "EnterWorktree", "main", label="x"), result("b", "ok"),
+                    call("c", "Bash", "feat/x", command="git commit -m x"), result("c", "1 file changed"),
+                    call("d", "mcp__github__create_pull_request", title="t"), result("d", "denied", True),
+                    call("e", "Bash", None, command="npm test"), say("Done.")])
+        t = turns.read("s1")[0]
+        self.assertEqual(t["verdicts"], ["failed", None, None])     # the output is read, never kept: only its verdict
+        self.assertEqual(t["branches"], ["main", "feat/x", None])
+        self.assertEqual(t["tools"], [["EnterWorktree", None], ["mcp__github__create_pull_request", True]])
+        self.assertNotIn("FAILED", json.dumps(t))
+
     def test_turn_duration_ends_a_turn(self):
         self.write([user("go"), say("Working on it.", stop=None), {"type": "system", "subtype": "turn_duration"}])
         self.assertTrue(turns.read("s1")[0]["complete"])

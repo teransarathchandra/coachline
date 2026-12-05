@@ -1579,3 +1579,26 @@ test('no wasted line when the tick has none', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /wasted turn/ }).catch(() => undefined)).toBeUndefined()
   await ui.unmount()
 })
+
+// 0.22 Your asks: what you asked that a session can show, each with what it shows; facts, the same on every surface
+const ASKED = [['', 'blank', '', '', null], ['info', 'head', 'Your asks', '1 of 2 seen · 1 kept', null],
+  ['info', 'bluedim', '✓ push: `git push -u origin feat`', '', null], ['info', 'task', '· open a pull request: not seen', '', null],
+  ['info', 'bluedim', "✓ don't merge the pull request: kept", '', null]] as const
+
+test('your asks show on every surface, with what the session shows', async ($, on) => {
+  const card = { ...ENTRY, lines: [...ENTRY.lines, ...ASKED.map(l => [...l])] }
+  handoffWorld(on, STATE({ entries: [card] }))
+  await $.session.start(START)
+  await settle()
+  const seen: Record<string, string[]> = {}
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ plugin: 'coachline', surface, component: 'Pane', requestId: 'coachline', props: {} as never })
+    expect(await ui.find({ type: 'Text', text: /Your asks/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /1 of 2 seen · 1 kept/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /open a pull request: not seen/ })).toBeDefined()
+    seen[surface] = (await ui.findAll({ type: 'Button' })).map(b => b.props.label as string)
+    await ui.unmount()
+  }
+  expect(seen.desktop).toEqual(seen.terminal)
+  expect(seen.terminal).not.toContain('Ask about it')            // a row is a fact; only a finding has a button
+})
