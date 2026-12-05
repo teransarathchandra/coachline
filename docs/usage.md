@@ -98,6 +98,7 @@ With the mouse on, the wheel scrolls and a click selects a prompt or presses a b
 | Command | What it does |
 | --- | --- |
 | `/coach` | Enhance your last prompt and copy it to the clipboard |
+| `/coach help` | List every command (also `/coach ?`, or any option coachline doesn't know); typing `/coach ` shows the main ones as a hint |
 | `/coach watch` | Print the command that opens the panel in any terminal |
 | `/coach review` | Analyse your whole history for repeated requests and mistakes (shows a plan first and sends nothing until you agree) |
 | `/coach discover` | Research the web now for your last prompt (ignores the cache and any pause) |

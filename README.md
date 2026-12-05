@@ -146,7 +146,7 @@ coachline is active straight away.
 
 </details>
 
-**Check your setup:** `/coach doctor` checks Python, the `claude` CLI and your history; `/coach setup` shows your settings.
+**See every command:** `/coach help`. **Check your setup:** `/coach doctor` checks Python, the `claude` CLI and your history; `/coach setup` shows your settings.
 
 ## Keys
 
